@@ -106,3 +106,18 @@ def test_security_headers_and_health(client):
     r = client.get("/")
     assert "default-src 'self'" in r.headers["content-security-policy"]
     assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_indexer_cache_fetches_first_time_even_just_after_boot(monkeypatch):
+    import asyncio
+
+    from torrent_scout import main
+
+    monkeypatch.setattr(main.time, "monotonic", lambda: 5.0)  # machine up for 5 seconds
+
+    class Client:
+        async def indexers(self):
+            return ["x"]
+
+    items, error = asyncio.run(main.IndexerCache().get(Client()))
+    assert items == ["x"] and error is None

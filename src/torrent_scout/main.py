@@ -202,10 +202,11 @@ class IndexerCache:
     def __init__(self) -> None:
         self.items: list[Indexer] = []
         self.error: str | None = None
-        self.fetched = 0.0
+        self.fetched: float | None = None  # monotonic time of the last fetch
 
     async def get(self, client: JackettClient, force: bool = False) -> tuple[list[Indexer], str | None]:
-        if force or time.monotonic() - self.fetched > 600 or (self.error and time.monotonic() - self.fetched > 30):
+        age = None if self.fetched is None else time.monotonic() - self.fetched
+        if force or age is None or age > 600 or (self.error and age > 30):
             try:
                 self.items, self.error = await client.indexers(), None
             except JackettError as exc:
