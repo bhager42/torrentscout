@@ -23,3 +23,15 @@ def test_torrent_infohash():
 def test_torrent_infohash_rejects_garbage(bad):
     with pytest.raises(ValueError):
         torrent_infohash(bad)
+
+
+def test_jackett_error_is_shortened():
+    from torrent_scout.jackett import short_error
+
+    trace = (
+        "Jackett.Common.IndexerException: Exception (1337x): Challenge detected but FlareSolverr is not configured\n"
+        " ---> FlareSolverrSharp.Exceptions.FlareSolverrException: Challenge detected\n   at Foo.Bar()"
+    )
+    msg = short_error(trace)
+    assert msg.startswith("Challenge detected but FlareSolverr is not configured")
+    assert "install the FlareSolverr app" in msg and "\n" not in msg

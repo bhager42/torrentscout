@@ -108,6 +108,16 @@ def parse_result(item: dict) -> TorrentResult | None:
     )
 
 
+def short_error(text: str) -> str:
+    """Jackett returns .NET stack traces; keep the readable message and add a hint."""
+    first = str(text).strip().splitlines()[0] if str(text).strip() else "unknown error"
+    # "Jackett.Common.IndexerException: Exception (1337x): Challenge detected..." -> "Challenge detected..."
+    message = re.sub(r"^(?:[\w.]+Exception:\s*)?(?:Exception \([^)]*\):\s*)?", "", first).strip() or first
+    if "FlareSolverr" in message:
+        message += " (install the FlareSolverr app and set its URL at the bottom of the Jackett dashboard)"
+    return message[:300]
+
+
 class JackettClient:
     def __init__(self, base_url: str, api_key: str, http: httpx.AsyncClient) -> None:
         self.base_url = clean_base_url(base_url)
@@ -173,5 +183,5 @@ class JackettClient:
         errors = []
         for ix in data.get("Indexers") or []:
             if ix.get("Error"):
-                errors.append(f"{ix.get('Name') or ix.get('ID')}: {ix['Error']}")
+                errors.append(f"{ix.get('Name') or ix.get('ID')}: {short_error(ix['Error'])}")
         return SearchResponse(results=results, errors=errors)
