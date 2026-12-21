@@ -94,7 +94,16 @@ def write_to_watch(watch_dir: Path, title: str, payload: Payload) -> str:
         n += 1
         final = watch_dir / f"{safe_filename(title)}{suffix}-{n}{ext}"
     tmp = watch_dir / f".{final.name}.part"
-    tmp.write_bytes(payload.data)
-    os.chmod(tmp, 0o664)
-    os.replace(tmp, final)
+    try:
+        tmp.write_bytes(payload.data)
+        try:
+            os.chmod(tmp, 0o664)  # so Deluge (same group) can read and remove it
+        except OSError:
+            # TrueNAS datasets with an NFSv4 ACL (aclmode=restricted, the SMB preset) refuse
+            # chmod with EPERM; the ACL inherited from the folder already decides access.
+            pass
+        os.replace(tmp, final)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
     return final.name

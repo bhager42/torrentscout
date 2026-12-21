@@ -166,3 +166,19 @@ def test_old_database_gains_season_search_column(tmp_path):
         assert database.one("PRAGMA user_version")[0] == 2
     finally:
         database.close()
+
+
+def test_watch_folder_that_refuses_chmod(db, http, fake_jackett, tmp_path, monkeypatch):
+    """TrueNAS ACL datasets reject chmod with EPERM; the file must still be delivered."""
+    import errno
+    import os
+
+    def refuse(*args, **kwargs):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(os, "chmod", refuse)
+    fake_jackett.add("Show.S01E01.1080p.WEB-DL-GRP")
+    watch = tmp_path / "watch"
+    out = run(Runner(db, http, watch).run(new_search(db), "manual"))
+    assert out.error is None and out.grabbed == 1, out.lines
+    assert [p.suffix for p in watch.iterdir()] == [".torrent"]  # no leftover .part file
