@@ -1,10 +1,12 @@
 """Background scheduler.
 
-* Only one search talks to Jackett at a time.
+* Only one search runs (searches and downloads) at a time.
 * Each search runs about once per interval at a randomized time.
 * After any run there is a random quiet gap before the next *scheduled* run,
   so a backlog (e.g. after the NAS was off) is worked off slowly.
 * "Run now" jumps the queue but still waits for a run in progress.
+* Preview never waits for a run: it only searches (one request per indexer)
+  and never downloads. Previews run one at a time among themselves.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ class Scheduler:
         self.runner = runner
         self.rng = rng or random.Random()
         self.lock = asyncio.Lock()
+        self.preview_lock = asyncio.Lock()
         self.running: int | None = None
         self.queued: list[int] = []
         self.quiet_until: datetime = utcnow()
@@ -63,7 +66,7 @@ class Scheduler:
         return None
 
     async def preview(self, search: Search) -> Outcome:
-        async with self.lock:
+        async with self.preview_lock:
             return await self.runner.preview(search)
 
     def _gap(self) -> timedelta:

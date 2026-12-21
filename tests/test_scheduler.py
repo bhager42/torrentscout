@@ -38,3 +38,17 @@ def test_next_run_spread(db, http, tmp_path):
     now = utcnow()
     times = {round((runner.next_run_time(now) - now).total_seconds() / 3600, 1) for _ in range(50)}
     assert len(times) > 20 and min(times) >= 20 and max(times) <= 28.2
+
+
+def test_preview_does_not_wait_for_a_running_search(db, http, fake_jackett, tmp_path):
+    fake_jackett.add("Show.S01E01.1080p.WEB-DL")
+    search = db.get_search(new_search(db))
+
+    async def scenario():
+        sched = Scheduler(db, Runner(db, http, tmp_path / "watch"))
+        async with sched.lock:  # a long run (e.g. 80 grabs with pauses) is in progress
+            out = await asyncio.wait_for(sched.preview(search), timeout=2)
+        return out
+
+    out = asyncio.run(scenario())
+    assert out.error is None and len(out.decision.chosen) == 1
