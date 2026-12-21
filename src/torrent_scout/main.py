@@ -167,6 +167,7 @@ async def search_values(request: Request, existing: Search | None = None) -> tup
         "must_contain": str(form.get("must_contain", "")).strip(),
         "must_not_contain": str(form.get("must_not_contain", "")).strip(),
         "strict_match": form.get("strict_match") == "on",
+        "season_search": form.get("season_search") == "on",
         "enabled": existing.enabled if existing else True,
         "run_now": form.get("run_now") == "on",
         "action": str(form.get("action", "save")),
@@ -183,6 +184,7 @@ def search_from_values(values: dict, search_id: int = 0) -> Search:
         must_contain=values["must_contain"], must_not_contain=values["must_not_contain"],
         strict_match=values["strict_match"], enabled=values["enabled"], created_at=now,
         last_run_at=None, next_run_at=None, last_status=None,
+        season_search=values.get("season_search", False),
     )
 
 

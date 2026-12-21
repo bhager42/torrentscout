@@ -83,13 +83,20 @@ class QuerySpec:
     seasons: list[int]
     episode: int | None
     resolution: str | None
+    base_text: str = ""       # search text without the quality, e.g. "The Bear"
+
+    def season_text(self, season: int) -> str:
+        """Search text for one season: 'The Bear S03 2160p'."""
+        return " ".join(p for p in (self.base_text, f"S{season:02d}", self.resolution) if p)
 
 
 def parse_query(query: str, resolution: str | None = None) -> QuerySpec:
     """Split a user query such as 'The Bear S03 2160p' into title, season and quality.
 
-    The quality token is removed from the text sent to Jackett (indexers match it
-    poorly) and applied as a filter instead.
+    The quality is both a filter and part of the text sent to Jackett, so an
+    indexer's limited result pages (80 on 1337x) are spent on the wanted quality.
+    "4K"/"UHD" are sent as "2160p", which is how nearly all releases are named.
+    A quality chosen in the form (``resolution``) replaces one typed in the query.
     """
     text = query.strip()
     found_res = None
@@ -111,14 +118,17 @@ def parse_query(query: str, resolution: str | None = None) -> QuerySpec:
         title_text = _SEASON_WORD.sub(" ", title_text)
 
     title = normalize(title_text)
+    effective = resolution or found_res
+    base = text or (query.strip() if not found_res else "")
     return QuerySpec(
         raw=query,
-        search_text=text or query.strip(),
+        search_text=" ".join(p for p in (base, effective) if p) or query.strip(),
         title=title,
         tokens=title.split(),
         seasons=seasons,
         episode=episode,
-        resolution=resolution or found_res,
+        resolution=effective,
+        base_text=base,
     )
 
 

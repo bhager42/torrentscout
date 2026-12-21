@@ -15,12 +15,34 @@ import httpx
 from .db import Database, Search, utcnow
 from .grabber import GrabError, fetch, write_to_watch
 from .jackett import JackettClient, JackettError, TorrentResult
-from .parsing import parse_query
+from .parsing import QuerySpec, parse_query, parse_release, title_matches
 from .selector import Decision, Filters, Owned, choose
 
 log = logging.getLogger(__name__)
 
 MAX_LOG_LINES = 1500
+MAX_SEASON = 40  # ignore absurd "season" numbers when expanding per-season searches
+
+
+def seasons_to_search(
+    search: Search, spec: QuerySpec, results: list[TorrentResult], owned_keys: set[str]
+) -> list[int]:
+    """Seasons to query one by one, so long shows get past an indexer's page limit.
+
+    Only for "Everything" searches whose query does not already name a season.
+    Takes every season seen in matching results, fills the gaps from season 1,
+    and leaves out seasons already owned as a full-season pack.
+    """
+    if not search.season_search or search.mode != "all" or spec.seasons:
+        return []
+    seen: set[int] = set()
+    for result in results:
+        rel = parse_release(result.title)
+        if rel.kind in ("episode", "season") and title_matches(spec, rel, search.strict_match):
+            seen.update(s for s in rel.seasons if 0 < s <= MAX_SEASON)
+    if not seen:
+        return []
+    return [s for s in range(1, max(seen) + 1) if f"season:{spec.title}:{s}" not in owned_keys]
 
 
 @dataclass(slots=True)
@@ -32,6 +54,7 @@ class Outcome:
     decision: Decision | None = None
     lines: list[str] = field(default_factory=list)
     run_id: int | None = None
+    skipped_seasons: list[int] = field(default_factory=list)  # preview only: not searched
 
 
 def filters_for(search: Search, resolution: str | None) -> Filters:
@@ -79,25 +102,33 @@ class Runner:
         if high > 0:
             await self.sleep(self.rng.uniform(low, high))
 
-    async def _query(self, search: Search, out: Outcome) -> list[TorrentResult]:
-        spec = parse_query(search.query, search.resolution)
-        client = self.jackett()
-        indexers = search.indexers or ["all"]
+    async def _query(
+        self, client: JackettClient, search: Search, text: str, out: Outcome, *, pause_first: bool = False
+    ) -> list[TorrentResult]:
         results: list[TorrentResult] = []
-        for n, indexer in enumerate(indexers):
-            if n:
+        for n, indexer in enumerate(search.indexers or ["all"]):
+            if n or pause_first:
                 await self._pause("indexer_delay_min_seconds", "indexer_delay_max_seconds")
-            resp = await client.search(spec.search_text, indexer, search.categories)
-            out.lines.append(f"search '{spec.search_text}' on {indexer}: {len(resp.results)} results")
+            resp = await client.search(text, indexer, search.categories)
+            out.lines.append(f"search '{text}' on {indexer}: {len(resp.results)} results")
             out.lines += [f"indexer error  {e}" for e in resp.errors]
             results += resp.results
         return results
 
-    async def evaluate(self, search: Search, out: Outcome) -> Decision:
+    async def evaluate(self, search: Search, out: Outcome, *, expand_seasons: bool = True) -> Decision:
         spec = parse_query(search.query, search.resolution)
-        results = await self._query(search, out)
-        out.results = len(results)
+        client = self.jackett()
+        results = await self._query(client, search, spec.search_text, out)
         keys, hashes, guids = self.db.owned_sets()
+        seasons = seasons_to_search(search, spec, results, keys)
+        if seasons and expand_seasons:
+            for season in seasons:
+                results += await self._query(client, search, spec.season_text(season), out, pause_first=True)
+        elif seasons:
+            out.skipped_seasons = seasons
+            labels = ", ".join(f"S{s:02d}" for s in seasons)
+            out.lines.append(f"per-season search: a real run also searches {labels} (skipped in preview)")
+        out.results = len(results)
         decision = choose(results, spec, filters_for(search, spec.resolution), Owned(keys, hashes, guids))
         out.matched = decision.matched
         out.decision = decision
@@ -106,7 +137,7 @@ class Runner:
     async def preview(self, search: Search) -> Outcome:
         out = Outcome()
         try:
-            decision = await self.evaluate(search, out)
+            decision = await self.evaluate(search, out, expand_seasons=False)
             out.lines += decision.log
         except JackettError as exc:
             out.error = str(exc)

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import config
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS searches (
     must_contain     TEXT NOT NULL DEFAULT '',
     must_not_contain TEXT NOT NULL DEFAULT '',
     strict_match     INTEGER NOT NULL DEFAULT 1,
+    season_search    INTEGER NOT NULL DEFAULT 0, -- 'all' mode: also query "<title> Sxx" per season
     enabled          INTEGER NOT NULL DEFAULT 1,
     created_at       TEXT NOT NULL,
     last_run_at      TEXT,
@@ -125,6 +126,7 @@ class Search:
     last_run_at: datetime | None
     next_run_at: datetime | None
     last_status: str | None
+    season_search: bool = False
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Search:
@@ -147,12 +149,14 @@ class Search:
             last_run_at=from_iso(row["last_run_at"]),
             next_run_at=from_iso(row["next_run_at"]),
             last_status=row["last_status"],
+            season_search=bool(row["season_search"]),
         )
 
 
 SEARCH_FIELDS = (
     "name", "query", "mode", "since", "indexers", "categories", "resolution", "min_seeders",
-    "max_size_gb", "must_contain", "must_not_contain", "strict_match", "enabled",
+    "max_size_gb", "must_contain", "must_not_contain", "strict_match", "season_search",
+    "enabled",
 )
 
 
@@ -170,7 +174,14 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    def _migrate(self) -> None:
+        """Bring databases created by older versions up to the current schema."""
+        columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(searches)")}
+        if "season_search" not in columns:  # added in schema 2
+            self.conn.execute("ALTER TABLE searches ADD COLUMN season_search INTEGER NOT NULL DEFAULT 0")
 
     def close(self) -> None:
         self.conn.close()
@@ -229,11 +240,13 @@ class Database:
 
     @staticmethod
     def _search_params(values: dict) -> dict:
-        params = {k: values[k] for k in SEARCH_FIELDS}
+        params = {k: values[k] for k in SEARCH_FIELDS if k != "season_search"}
+        params["season_search"] = values.get("season_search", False)
         params["since"] = to_iso(params["since"])
         params["indexers"] = json.dumps(params["indexers"])
         params["categories"] = json.dumps(params["categories"])
         params["strict_match"] = int(bool(params["strict_match"]))
+        params["season_search"] = int(bool(params["season_search"]))
         params["enabled"] = int(bool(params["enabled"]))
         return params
 

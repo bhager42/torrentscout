@@ -12,7 +12,7 @@ def test_query_extracts_quality_and_season():
     assert spec.seasons == [3]
     assert spec.episode is None
     assert spec.resolution == "2160p"
-    assert spec.search_text == "The Bear S03"
+    assert spec.search_text == "The Bear S03 2160p"  # quality kept so indexers return that quality first
 
 
 def test_query_4k_alias_and_episode():
@@ -23,7 +23,17 @@ def test_query_4k_alias_and_episode():
 
 
 def test_explicit_resolution_wins():
-    assert parse_query("Show 720p", "1080p").resolution == "1080p"
+    spec = parse_query("Show 720p", "1080p")
+    assert spec.resolution == "1080p"
+    assert spec.search_text == "Show 1080p"
+
+
+def test_search_text_quality_forms():
+    assert parse_query("Severance 4K").search_text == "Severance 2160p"
+    assert parse_query("Severance", "2160p").search_text == "Severance 2160p"
+    assert parse_query("Severance").search_text == "Severance"
+    assert parse_query("Severance UHD").season_text(2) == "Severance S02 2160p"
+    assert parse_query("Severance").season_text(10) == "Severance S10"
 
 
 def test_episode_release():

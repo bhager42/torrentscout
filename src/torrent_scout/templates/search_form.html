@@ -13,7 +13,7 @@
     <legend>What to look for</legend>
     <label class="span-2">Search query
       <input name="query" value="{{ search.query }}" required autofocus placeholder="The Bear S03 2160p">
-      <span class="hint">Words sent to Jackett. A quality such as <code>2160p</code>, <code>4K</code> or <code>1080p</code> becomes a filter,
+      <span class="hint">Words sent to Jackett. A quality such as <code>2160p</code>, <code>4K</code> or <code>1080p</code> is searched for and also used as a filter,
         and <code>S03</code> / <code>S03E01</code> narrows to a season or episode.</span>
     </label>
     {% if detected %}
@@ -52,6 +52,10 @@
     </label>
     <label class="check span-2"><input type="checkbox" name="strict_match" {% if search.strict_match %}checked{% endif %}>
       Strict title match <span class="hint">(“The Bear” will not match “The Bear Grylls Show”; turn off for loose keyword matching)</span></label>
+    <label class="check span-2"><input type="checkbox" name="season_search" {% if search.season_search %}checked{% endif %}>
+      Also search each season <span class="hint">(Everything mode, TV only. Indexers return a limited number of results, such as
+      80 from 1337x, so long shows can be cut off. This adds one extra search per season on every check, so leave it off
+      unless a show is missing older seasons.)</span></label>
   </fieldset>
 
   <fieldset>
@@ -108,6 +112,11 @@
   {% else %}
     <p>{{ preview.results }} results, {{ preview.matched }} match the filters, <strong>{{ preview.decision.chosen | length }}</strong> would be downloaded now.
        Nothing was downloaded.</p>
+    {% if preview.skipped_seasons %}
+    <p class="hint">Preview only ran the main search. A real run also searches
+      {% for s in preview.skipped_seasons %}<code>S{{ '%02d' % s }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+      one at a time, so it may find more.</p>
+    {% endif %}
     {% if preview.decision.chosen %}
     <div class="table-wrap">
     <table>

@@ -8,6 +8,8 @@ SQLite, so it never downloads the same thing twice.
 - **Everything** mode: backfill the best copy of every match, then keep checking for new ones.
 - **New only** mode: only releases published on the indexer after a date (default: when you add the search).
 - Query understands quality and season: `The Bear S03 2160p`, `Severance 4K`, `Show S02E05`.
+- **Also search each season** (optional, Everything mode): searches `Show S01 2160p`, `Show S02 2160p`, ... one at a
+  time, because indexers return a limited number of results (1337x: 4 pages, 80 results; LimeTorrents: 40).
 - Per-search indexer and category choice, min seeders, max size, must/must-not words (or `/regex/`).
 - **Preview** shows exactly what would be downloaded, and why every other result was skipped, before saving.
 - **History** of everything sent to Deluge; **Forget** an entry to allow it again.
@@ -28,6 +30,18 @@ Each release gets identity keys (`ep:the bear:3:1`, `season:the bear:2`, `movie:
 4. **Never twice**: skipped if the same info-hash, the same indexer GUID, or the same episode/movie is already in History
    (from any search). A season pack covers its episodes; a pack is only taken when no episode of that season is owned and single
    episodes aren't available in a better resolution.
+
+### Indexer result limits
+
+Jackett only returns the first pages from each site, newest first (1337x: 80 results). To make those count:
+
+- A quality in the query (or picked in the dropdown) is **sent to the indexer**, so `Severance 2160p` only returns 2160p
+  releases. `4K`/`UHD` are sent as `2160p`. On a live test, 1337x returned 80 (capped) for `Severance` but all 39 for `Severance 2160p`.
+- New-only searches are unaffected by the limit: new releases are always on the first page.
+- For a long-running show in Everything mode, tick **Also search each season**. After the main search it looks at which
+  seasons appeared, fills the gaps from season 1, skips seasons you already have as a full pack, and searches each one with
+  the usual random pauses. It costs one extra request per season (per indexer) on every check, so only turn it on where
+  needed. **Preview** runs only the main search and lists the seasons a real run would add.
 
 ## Install on TrueNAS SCALE 25.10
 

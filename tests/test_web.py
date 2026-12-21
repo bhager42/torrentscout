@@ -76,6 +76,13 @@ def test_create_preview_and_edit_search(client, fake_jackett):
     assert edit.status_code == 303
     search = client.app.state.db.get_search(search.id)
     assert search.mode == "new" and search.indexers == ["testtracker"]
+    assert not search.season_search
+
+    edit = client.post(f"/searches/{search.id}", data={**form, "action": "save", "season_search": "on"},
+                       headers=ORIGIN)
+    assert edit.status_code == 303
+    assert client.app.state.db.get_search(search.id).season_search
+    assert "also searches each season" in client.get(f"/searches/{search.id}").text
 
     assert client.post(f"/searches/{search.id}/toggle", headers=ORIGIN).status_code == 303
     assert not client.app.state.db.get_search(search.id).enabled

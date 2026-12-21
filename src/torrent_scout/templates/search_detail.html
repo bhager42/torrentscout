@@ -26,7 +26,8 @@
       {%- if search.max_size_gb %}, ≤ {{ search.max_size_gb }} GB{% endif %}
       {%- if search.must_contain %}, must contain <code>{{ search.must_contain }}</code>{% endif %}
       {%- if search.must_not_contain %}, excludes <code>{{ search.must_not_contain }}</code>{% endif %}
-      {%- if not search.strict_match %}, loose title match{% endif %}</dd></div>
+      {%- if not search.strict_match %}, loose title match{% endif %}
+      {%- if search.season_search and search.mode == 'all' and not spec.seasons %}, also searches each season{% endif %}</dd></div>
     <div><dt>Last run</dt><dd>{{ search.last_run_at | local }} {% if search.last_status %}({{ search.last_status }}){% endif %}</dd></div>
     <div><dt>Next run</dt><dd>{% if search.enabled %}{{ search.next_run_at | local }} <span class="muted">{{ search.next_run_at | relative }}</span>{% else %}paused{% endif %}</dd></div>
   </dl>
