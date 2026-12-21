@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Settings - Torrent Scout{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+
+<section class="card">
+  <h2>Jackett</h2>
+  <form method="post" action="/settings/jackett" class="form-grid">
+    <label>Jackett URL
+      <input name="jackett_url" value="{{ jackett_url }}" placeholder="http://192.168.1.10:9117" required>
+      <span class="hint">The address you open Jackett at. Use the NAS IP, not <code>localhost</code>.</span>
+    </label>
+    <label>API key
+      <input name="jackett_api_key" type="password" autocomplete="off" placeholder="{{ '•••••••• (saved; leave empty to keep)' if has_api_key else 'From the top right of the Jackett dashboard' }}" {% if not has_api_key %}required{% endif %}>
+    </label>
+    <div class="row span-all"><button class="primary">Save and test</button></div>
+  </form>
+  {% if has_api_key %}
+    {% if indexer_error %}
+      <p class="flash flash-error" role="alert">{{ indexer_error }}</p>
+    {% else %}
+      <p>{{ indexers | length }} configured indexers:</p>
+      <div class="pills">{% for ix in indexers %}<span class="pill">{{ ix.name }} <span class="muted">{{ ix.type }}</span></span>{% endfor %}</div>
+      {% if not indexers %}<p class="hint">Jackett has no indexers yet. In Jackett, click “Add indexer” and add the sites you use.</p>{% endif %}
+    {% endif %}
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Deluge watch folder</h2>
+  <p>Torrents are written to <code>{{ watch_dir }}</code> inside the container.
+    {% if watch_ok %}<span class="badge badge-ok">writable</span>{% else %}<span class="badge badge-error">not writable</span>{% endif %}</p>
+  <p class="hint gap-top">In Deluge, enable the <strong>AutoAdd</strong> plugin and add a watch folder pointing at the same dataset
+    (as Deluge sees it). AutoAdd picks up both <code>.torrent</code> and <code>.magnet</code> files.</p>
+</section>
+
+<section class="card">
+  <h2>Schedule</h2>
+  <p class="hint">Runs are spread out and randomized so indexers don't see a robot hitting them at the same time every day.</p>
+  <form method="post" action="/settings/schedule" class="form-grid">
+    <label>Check each search every (hours) <input type="number" step="0.5" min="1" name="interval_hours" value="{{ values.interval_hours }}"></label>
+    <label>± random jitter (hours) <input type="number" step="0.5" min="0" name="jitter_hours" value="{{ values.jitter_hours }}"></label>
+    <label>Pause between searches, min (minutes) <input type="number" step="1" min="0" name="gap_min_minutes" value="{{ values.gap_min_minutes }}"></label>
+    <label>Pause between searches, max (minutes) <input type="number" step="1" min="0" name="gap_max_minutes" value="{{ values.gap_max_minutes }}"></label>
+    <label>Pause between indexers, min (seconds) <input type="number" step="1" min="0" name="indexer_delay_min_seconds" value="{{ values.indexer_delay_min_seconds }}"></label>
+    <label>Pause between indexers, max (seconds) <input type="number" step="1" min="0" name="indexer_delay_max_seconds" value="{{ values.indexer_delay_max_seconds }}"></label>
+    <label>Pause between downloads, min (seconds) <input type="number" step="1" min="0" name="grab_delay_min_seconds" value="{{ values.grab_delay_min_seconds }}"></label>
+    <label>Pause between downloads, max (seconds) <input type="number" step="1" min="0" name="grab_delay_max_seconds" value="{{ values.grab_delay_max_seconds }}"></label>
+    <div class="row span-all"><button class="primary">Save schedule</button></div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Password</h2>
+  <form method="post" action="/settings/password" class="form-grid">
+    <input type="text" name="username" autocomplete="username" value="admin" hidden>
+    <label class="span-all">Current password <input type="password" name="current" autocomplete="current-password" required></label>
+    <label>New password <input type="password" name="password" autocomplete="new-password" minlength="{{ min_length }}" required></label>
+    <label>Repeat new password <input type="password" name="confirm" autocomplete="new-password" minlength="{{ min_length }}" required></label>
+    <div class="row span-all"><button class="primary">Change password</button></div>
+  </form>
+</section>
+{% endblock %}

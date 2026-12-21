@@ -1,0 +1,34 @@
+# TrueNAS SCALE 25.10: Apps -> Discover Apps -> ⋮ -> Install via YAML. Paste this file and edit the
+# lines marked CHANGE. App data (database, session key) goes into a Docker named volume, which TrueNAS
+# keeps on the apps pool under /mnt/.ix-apps.
+services:
+  torrent-scout:
+    # The image published by GitHub Actions (or torrent-scout:local, see README).
+    image: ghcr.io/bhager42/torrent-scout:latest
+    container_name: torrent-scout
+    user: "568:568"
+    restart: unless-stopped
+    ports:
+      - "8585:8585"
+    environment:
+      TZ: "America/Chicago"                     # CHANGE: your time zone
+      JACKETT_URL: "http://192.168.1.10:9117"   # CHANGE: NAS IP + Jackett port (or set it in the web UI)
+      JACKETT_API_KEY: ""                       # optional here; can be set in the web UI instead
+      # Optional: first-start password. Leave empty to choose it in the browser on first visit.
+      ADMIN_PASSWORD: ""
+      # true only if you reach the app over HTTPS (reverse proxy / Tailscale serve).
+      SECURE_COOKIES: "false"
+    volumes:
+      - torrent-scout-data:/data
+      # CHANGE: the dataset Deluge's AutoAdd plugin watches. Deluge must see the same folder.
+      - /mnt/POOL/downloads/watch:/watch
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+
+volumes:
+  torrent-scout-data:

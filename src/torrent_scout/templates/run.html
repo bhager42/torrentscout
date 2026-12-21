@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Run {{ run.id }} - Torrent Scout{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Run of {% if run.search_id %}<a href="/searches/{{ run.search_id }}">{{ run.search_name }}</a>{% else %}a deleted search{% endif %}</h1>
+</div>
+<section class="card">
+  <dl class="facts">
+    <div><dt>Started</dt><dd>{{ run.started_at | local }}</dd></div>
+    <div><dt>Finished</dt><dd>{% if run.finished_at %}{{ run.finished_at | local }}{% else %}<span class="badge badge-run" data-busy="{{ run.search_id }}">Running…</span>{% endif %}</dd></div>
+    <div><dt>Trigger</dt><dd>{{ run.trigger }}</dd></div>
+    <div><dt>Results</dt><dd>{{ run.results }}</dd></div>
+    <div><dt>Matched</dt><dd>{{ run.matched }}</dd></div>
+    <div><dt>Downloaded</dt><dd>{{ run.grabbed }}</dd></div>
+  </dl>
+  {% if run.error %}<p class="flash flash-error">{{ run.error }}</p>{% endif %}
+</section>
+<section>
+  <h2>Log</h2>
+  <p class="hint"><code>GRAB</code> = chosen, <code>sent</code> = written to the watch folder, <code>skip</code> = not taken (with reason).</p>
+  <pre class="log">{% for line in lines %}<span class="{{ 'l-grab' if line.startswith(('GRAB', 'sent')) else 'l-err' if line.startswith(('FAIL', 'ERROR', 'indexer error')) else '' }}">{{ line }}</span>
+{% endfor %}</pre>
+</section>
+{% endblock %}

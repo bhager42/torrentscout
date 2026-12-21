@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge, mode_label, confirm, torrent_table %}
+{% block title %}{{ search.name }} - Torrent Scout{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ search.name }} {{ status_badge(search, busy) }}</h1>
+  <div class="row">
+    <form method="post" action="/searches/{{ search.id }}/run"><button class="primary" {% if busy %}disabled{% endif %}>Run now</button></form>
+    <a class="button" href="/searches/{{ search.id }}/edit">Edit</a>
+    <form method="post" action="/searches/{{ search.id }}/toggle"><button>{{ 'Pause' if search.enabled else 'Resume' }}</button></form>
+    <button type="button" class="danger-text" commandfor="del" command="show-modal">Delete</button>
+  </div>
+</div>
+{{ confirm('del', '/searches/' ~ search.id ~ '/delete', 'Delete "' ~ search.name ~ '"?',
+           'The search stops running. Its download history is kept.') }}
+
+<section class="card">
+  <dl class="facts wide">
+    <div><dt>Query</dt><dd><code>{{ search.query }}</code> → Jackett gets <code>{{ spec.search_text }}</code></dd></div>
+    <div><dt>Mode</dt><dd>{{ mode_label(search) }}</dd></div>
+    <div><dt>Quality</dt><dd>{{ spec.resolution or 'Best available' }}</dd></div>
+    <div><dt>Indexers</dt><dd>{{ search.indexers | join(', ') if search.indexers else 'All configured' }}</dd></div>
+    <div><dt>Categories</dt><dd>{% if search.categories %}{% for c in search.categories %}{{ CATEGORIES.get(c, c) }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}Any{% endif %}</dd></div>
+    <div><dt>Filters</dt><dd>
+      ≥ {{ search.min_seeders }} seeders
+      {%- if search.max_size_gb %}, ≤ {{ search.max_size_gb }} GB{% endif %}
+      {%- if search.must_contain %}, must contain <code>{{ search.must_contain }}</code>{% endif %}
+      {%- if search.must_not_contain %}, excludes <code>{{ search.must_not_contain }}</code>{% endif %}
+      {%- if not search.strict_match %}, loose title match{% endif %}</dd></div>
+    <div><dt>Last run</dt><dd>{{ search.last_run_at | local }} {% if search.last_status %}({{ search.last_status }}){% endif %}</dd></div>
+    <div><dt>Next run</dt><dd>{% if search.enabled %}{{ search.next_run_at | local }} <span class="muted">{{ search.next_run_at | relative }}</span>{% else %}paused{% endif %}</dd></div>
+  </dl>
+</section>
+
+<section>
+  <h2>Runs</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th scope="col">Started</th><th scope="col">Trigger</th><th scope="col" class="num">Results</th><th scope="col" class="num">Matched</th><th scope="col" class="num">Downloaded</th><th scope="col">Outcome</th></tr></thead>
+    <tbody>
+    {% for r in runs %}
+      <tr>
+        <td><a href="/runs/{{ r.id }}">{{ r.started_at | local }}</a></td>
+        <td>{{ r.trigger }}</td><td class="num">{{ r.results }}</td><td class="num">{{ r.matched }}</td><td class="num">{{ r.grabbed }}</td>
+        <td>{% if r.error %}<span class="badge badge-error">Error</span> {{ r.error }}{% elif not r.finished_at %}<span class="badge badge-run">Running…</span>{% else %}OK{% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">Not run yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Downloaded <span class="muted">({{ total }})</span></h2>
+  {{ torrent_table(torrents, show_search=false) }}
+</section>
+{% endblock %}

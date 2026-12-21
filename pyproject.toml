@@ -1,0 +1,31 @@
+[project]
+name = "torrent-scout"
+version = "0.1.0"
+description = "Saved Jackett searches that drop the best new torrents into a Deluge watch folder."
+requires-python = ">=3.14"
+dependencies = [
+    "argon2-cffi>=25.1.0",
+    "defusedxml>=0.7.1",
+    "fastapi>=0.168.3",
+    "guessit>=4.5.5",
+    "httpx>=0.29.0",
+    "itsdangerous>=2.2.0",
+    "jinja2>=3.1.6",
+    "python-multipart>=0.0.37",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[project.scripts]
+torrent-scout-reset-password = "torrent_scout.reset_password:main"
+
+[build-system]
+requires = ["uv_build>=0.12.18,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

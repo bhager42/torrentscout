@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if search.id else 'New' }} search - Torrent Scout{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ 'Edit "' ~ search.name ~ '"' if search.id else 'New search' }}</h1>
+  {% if search.id %}<a class="button" href="/searches/{{ search.id }}">Back</a>{% endif %}
+</div>
+
+{% for e in errors %}<p class="flash flash-error" role="alert">{{ e }}</p>{% endfor %}
+
+<form method="post" action="{{ '/searches/' ~ search.id if search.id else '/searches' }}" class="card form-grid" data-busy-form>
+  <fieldset>
+    <legend>What to look for</legend>
+    <label class="span-2">Search query
+      <input name="query" value="{{ search.query }}" required autofocus placeholder="The Bear S03 2160p">
+      <span class="hint">Words sent to Jackett. A quality such as <code>2160p</code>, <code>4K</code> or <code>1080p</code> becomes a filter,
+        and <code>S03</code> / <code>S03E01</code> narrows to a season or episode.</span>
+    </label>
+    {% if detected %}
+    <p class="span-2 detected">Detected: title <strong>{{ detected.title or '?' }}</strong>
+      {%- if detected.seasons %}, season {{ detected.seasons | join(', ') }}{% endif %}
+      {%- if detected.episode %}, episode {{ detected.episode }}{% endif %}
+      {%- if detected.resolution %}, quality <strong>{{ detected.resolution }}</strong>{% endif %}.
+      Sent to Jackett as <code>{{ detected.search_text }}</code>.</p>
+    {% endif %}
+    <label><span>Name <span class="muted">(optional)</span></span>
+      <input name="name" value="{{ search.name if search.name != search.query else '' }}" placeholder="Same as the query">
+    </label>
+    <label>Quality
+      <select name="resolution">
+        <option value="">Best available (or from query)</option>
+        {% for r in RESOLUTIONS %}<option value="{{ r }}" {% if search.resolution == r %}selected{% endif %}>Only {{ r }}</option>{% endfor %}
+      </select>
+    </label>
+  </fieldset>
+
+  <fieldset>
+    <legend>What to download</legend>
+    <div class="choices span-2">
+      <label class="choice">
+        <input type="radio" name="mode" value="all" {% if search.mode == 'all' %}checked{% endif %}>
+        <span><strong>Everything</strong><br><span class="hint">Download the best copy of every episode or movie that matches,
+          then keep checking for new ones.</span></span>
+      </label>
+      <label class="choice">
+        <input type="radio" name="mode" value="new" {% if search.mode == 'new' %}checked{% endif %}>
+        <span><strong>New only</strong><br><span class="hint">Only releases published on the indexer after the date below.</span></span>
+      </label>
+    </div>
+    <label class="since-field">Published after
+      <input type="datetime-local" name="since" value="{{ search.since.astimezone().strftime('%Y-%m-%dT%H:%M') }}">
+    </label>
+    <label class="check span-2"><input type="checkbox" name="strict_match" {% if search.strict_match %}checked{% endif %}>
+      Strict title match <span class="hint">(“The Bear” will not match “The Bear Grylls Show”; turn off for loose keyword matching)</span></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Where to search</legend>
+    {% if indexer_error %}
+      <p class="flash flash-error span-2">Could not load indexers: {{ indexer_error }} <a href="/settings">Settings</a></p>
+    {% endif %}
+    <div class="span-2">
+      <p class="label">Indexers <span class="hint">(none ticked = all configured indexers)</span></p>
+      <div class="pills">
+        {% for ix in indexers %}
+          <label class="pill"><input type="checkbox" name="indexers" value="{{ ix.id }}" {% if ix.id in search.indexers %}checked{% endif %}> {{ ix.name }}</label>
+        {% endfor %}
+        {% for id in search.indexers if id not in indexers | map(attribute='id') | list %}
+          <label class="pill"><input type="checkbox" name="indexers" value="{{ id }}" checked> {{ id }} <span class="muted">(not in Jackett)</span></label>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="span-2">
+      <p class="label">Categories <span class="hint">(none ticked = anything)</span></p>
+      <div class="pills">
+        {% for id, label in CATEGORIES.items() %}
+          <label class="pill"><input type="checkbox" name="categories" value="{{ id }}" {% if id in search.categories %}checked{% endif %}> {{ label }}</label>
+        {% endfor %}
+      </div>
+    </div>
+  </fieldset>
+
+  <details class="span-all" {% if search.must_contain or search.must_not_contain or search.max_size_gb or search.min_seeders != 1 %}open{% endif %}>
+    <summary>More filters</summary>
+    <div class="form-grid inner">
+      <label>Minimum seeders <input type="number" name="min_seeders" min="0" value="{{ search.min_seeders }}"></label>
+      <label>Maximum size (GB) <input type="number" name="max_size_gb" min="0" step="0.1" value="{{ search.max_size_gb or '' }}" placeholder="No limit"></label>
+      <label>Must contain <input name="must_contain" value="{{ search.must_contain }}" placeholder="e.g. HEVC">
+        <span class="hint">Comma-separated words, all required. Use <code>/regex/</code> for a pattern.</span></label>
+      <label>Must not contain <input name="must_not_contain" value="{{ search.must_not_contain }}" placeholder="e.g. HDR, 3D, /dubbed/">
+        <span class="hint">Any of these words rejects a release. Theatre cams are always rejected.</span></label>
+    </div>
+  </details>
+
+  <div class="row span-all form-actions">
+    <label class="check"><input type="checkbox" name="run_now" {% if run_now %}checked{% endif %}> Run as soon as it is saved</label>
+    <span class="spacer"></span>
+    <button name="action" value="preview" data-busy-label="Searching…">Preview</button>
+    <button class="primary" name="action" value="save">Save search</button>
+  </div>
+</form>
+
+{% if preview %}
+<section class="card" id="preview">
+  <h2>Preview</h2>
+  {% if preview.error %}
+    <p class="flash flash-error" role="alert">{{ preview.error }}</p>
+  {% else %}
+    <p>{{ preview.results }} results, {{ preview.matched }} match the filters, <strong>{{ preview.decision.chosen | length }}</strong> would be downloaded now.
+       Nothing was downloaded.</p>
+    {% if preview.decision.chosen %}
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Would download</th><th scope="col">Quality</th><th scope="col" class="num">Seeders</th><th scope="col" class="num">Size</th><th scope="col">Published</th><th scope="col">Indexer</th></tr></thead>
+      <tbody>
+      {% for c in preview.decision.chosen %}
+        <tr><td class="title-cell">{{ c.result.title }}</td><td>{{ c.release.quality_label }}</td><td class="num">{{ c.result.seeders or 0 }}</td>
+            <td class="num">{{ c.result.size | size }}</td><td>{{ c.result.published | local }}</td><td>{{ c.result.indexer }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+    <details>
+      <summary>Why each result was taken or skipped ({{ preview.lines | length }} lines)</summary>
+      <pre class="log">{% for line in preview.lines %}{{ line }}
+{% endfor %}</pre>
+    </details>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

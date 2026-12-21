@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_macros.html" import torrent_table %}
+{% block title %}History - Torrent Scout{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>History <span class="muted">({{ total }})</span></h1>
+  <form class="quick-search" method="get" action="/history" role="search">
+    <label class="visually-hidden" for="hq">Filter by title</label>
+    <input id="hq" type="search" name="q" value="{{ q }}" placeholder="Filter by title">
+    <button>Filter</button>
+  </form>
+</div>
+<p class="hint">Everything Torrent Scout has sent to Deluge. Anything listed here is never downloaded again, by any search.
+   “Forget” removes an entry so it can be downloaded again.</p>
+{{ torrent_table(torrents) }}
+{% if pages > 1 %}
+<nav class="pager" aria-label="Pages">
+  {% if page > 1 %}<a class="button small" href="?q={{ q | urlencode }}&page={{ page - 1 }}">Newer</a>{% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="button small" href="?q={{ q | urlencode }}&page={{ page + 1 }}">Older</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

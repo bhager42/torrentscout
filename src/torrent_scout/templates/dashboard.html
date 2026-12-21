@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge, mode_label, confirm %}
+{% block content %}
+<div class="page-head">
+  <h1>Saved searches</h1>
+  <a class="button primary" href="/searches/new">New search</a>
+</div>
+
+{% if not jackett_ready %}
+  <p class="flash flash-error">Jackett is not connected yet. <a href="/settings">Open Settings</a> to add its URL and API key.</p>
+{% endif %}
+
+<form class="quick-search" action="/searches/new" method="get" role="search">
+  <label class="visually-hidden" for="q">Search query</label>
+  <input id="q" name="q" type="search" placeholder="Start a new search, e.g. Severance 2160p" autocomplete="off">
+  <button>Set up</button>
+</form>
+
+{% if searches %}
+<ul class="cards" role="list">
+  {% for s in searches %}
+  <li class="card search-card {% if not s.enabled %}is-paused{% endif %}">
+    <div class="card-head">
+      <h2><a href="/searches/{{ s.id }}">{{ s.name }}</a></h2>
+      {{ status_badge(s, busy[s.id]) }}
+    </div>
+    <dl class="facts">
+      <div><dt>Query</dt><dd><code>{{ s.query }}</code></dd></div>
+      <div><dt>Mode</dt><dd>{{ mode_label(s) }}</dd></div>
+      <div><dt>Downloaded</dt><dd>{{ counts.get(s.id, 0) }}</dd></div>
+      <div><dt>Last run</dt><dd>{% if s.last_run_at %}<time datetime="{{ s.last_run_at.isoformat() }}" title="{{ s.last_run_at | local }}">{{ s.last_run_at | relative }}</time>{% else %}never{% endif %}</dd></div>
+      <div><dt>Next run</dt><dd>{% if s.enabled and s.next_run_at %}<time datetime="{{ s.next_run_at.isoformat() }}" title="{{ s.next_run_at | local }}">{{ s.next_run_at | relative }}</time>{% else %}-{% endif %}</dd></div>
+    </dl>
+    <div class="row">
+      <form method="post" action="/searches/{{ s.id }}/run"><button class="small" {% if busy[s.id] %}disabled{% endif %}>Run now</button></form>
+      <a class="button small" href="/searches/{{ s.id }}/edit">Edit</a>
+      <form method="post" action="/searches/{{ s.id }}/toggle"><button class="small">{{ 'Pause' if s.enabled else 'Resume' }}</button></form>
+      <button type="button" class="small danger-text" commandfor="del-{{ s.id }}" command="show-modal">Delete</button>
+    </div>
+    {{ confirm('del-' ~ s.id, '/searches/' ~ s.id ~ '/delete', 'Delete "' ~ s.name ~ '"?',
+               'The search stops running. Torrents it downloaded stay in History, so they will not be downloaded again by other searches.') }}
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<section class="card empty">
+  <h2>No searches yet</h2>
+  <p>Add a search like <code>The Bear 2160p</code>. Choose <strong>Everything</strong> to download the best copy of every
+     episode found (and keep checking for new ones), or <strong>New only</strong> to download only releases published from now on.</p>
+</section>
+{% endif %}
+
+{% if runs %}
+<section>
+  <h2>Recent activity</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th scope="col">When</th><th scope="col">Search</th><th scope="col">Trigger</th><th scope="col" class="num">Results</th><th scope="col" class="num">Matched</th><th scope="col" class="num">Downloaded</th><th scope="col">Outcome</th></tr></thead>
+    <tbody>
+    {% for r in runs %}
+      <tr>
+        <td><a href="/runs/{{ r.id }}">{{ r.started_at | local }}</a></td>
+        <td>{{ r.search_name or '-' }}</td>
+        <td>{{ r.trigger }}</td>
+        <td class="num">{{ r.results }}</td>
+        <td class="num">{{ r.matched }}</td>
+        <td class="num">{{ r.grabbed }}</td>
+        <td>{% if r.error %}<span class="badge badge-error">Error</span> {{ r.error }}{% elif not r.finished_at %}<span class="badge badge-run">Running…</span>{% else %}OK{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

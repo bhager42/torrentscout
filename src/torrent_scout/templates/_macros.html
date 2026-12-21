@@ -1,0 +1,75 @@
+{% macro status_badge(search, busy) -%}
+  {%- if busy == 'running' -%}
+    <span class="badge badge-run" data-busy="{{ search.id }}">Running…</span>
+  {%- elif busy == 'queued' -%}
+    <span class="badge badge-run" data-busy="{{ search.id }}">Queued</span>
+  {%- elif not search.enabled -%}
+    <span class="badge badge-muted">Paused</span>
+  {%- elif search.last_status and search.last_status.startswith('Error') -%}
+    <span class="badge badge-error" title="{{ search.last_status }}">Error</span>
+  {%- elif search.last_status -%}
+    <span class="badge badge-ok">{{ search.last_status }}</span>
+  {%- else -%}
+    <span class="badge badge-muted">Not run yet</span>
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro mode_label(search) -%}
+  {%- if search.mode == 'all' -%}Everything (best copy of each)
+  {%- else -%}New since {{ search.since | local }}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro confirm(id, action, title, body, label='Delete') -%}
+<dialog id="{{ id }}" closedby="any" aria-labelledby="{{ id }}-t">
+  <form method="post" action="{{ action }}" class="stack">
+    <h2 id="{{ id }}-t">{{ title }}</h2>
+    <p>{{ body }}</p>
+    <div class="row end">
+      <button type="button" commandfor="{{ id }}" command="close">Cancel</button>
+      <button class="danger">{{ label }}</button>
+    </div>
+  </form>
+</dialog>
+{%- endmacro %}
+
+{% macro torrent_table(torrents, show_search=true) -%}
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr>
+      <th scope="col">Release</th>
+      {% if show_search %}<th scope="col">Search</th>{% endif %}
+      <th scope="col">Quality</th>
+      <th scope="col" class="num">Size</th>
+      <th scope="col">Indexer</th>
+      <th scope="col">Sent to Deluge</th>
+      <th scope="col"><span class="visually-hidden">Actions</span></th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for t in torrents %}
+    <tr>
+      <td class="title-cell">
+        {% if t.details_url %}<a href="{{ t.details_url }}" target="_blank" rel="noopener noreferrer">{{ t.title }}</a>{% else %}{{ t.title }}{% endif %}
+        {% if t.kind == 'magnet' %}<span class="badge badge-muted">magnet</span>{% endif %}
+      </td>
+      {% if show_search %}<td>{% if t.search_id %}<a href="/searches/{{ t.search_id }}">{{ t.search_name }}</a>{% else %}<span class="muted">deleted</span>{% endif %}</td>{% endif %}
+      <td>{{ t.quality or '-' }}</td>
+      <td class="num">{{ t.size | size }}</td>
+      <td>{{ t.indexer or '-' }}</td>
+      <td><time datetime="{{ t.grabbed_at }}">{{ t.grabbed_at | local }}</time></td>
+      <td>
+        <button type="button" class="small" commandfor="forget-{{ t.id }}" command="show-modal">Forget</button>
+        {{ confirm('forget-' ~ t.id, '/torrents/' ~ t.id ~ '/forget', 'Forget this download?',
+                   'Torrent Scout will no longer remember "' ~ t.title ~ '" and may download it (or another copy of the same episode) again on the next run. Files already downloaded by Deluge are not touched.',
+                   'Forget') }}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="muted">Nothing downloaded yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{%- endmacro %}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}Torrent Scout{% endblock %}</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+  <script type="module" src="/static/app.js?v={{ version }}"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/"><img src="/static/icon.svg" alt="" width="24" height="24"> Torrent Scout</a>
+    {% if signed_in %}
+    <nav aria-label="Main">
+      <a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}>Searches</a>
+      <a href="/history" {% if request.url.path.startswith('/history') %}aria-current="page"{% endif %}>History</a>
+      <a href="/settings" {% if request.url.path.startswith('/settings') %}aria-current="page"{% endif %}>Settings</a>
+      <form method="post" action="/logout"><button class="link">Sign out</button></form>
+    </nav>
+    {% endif %}
+  </header>
+  <main>
+    {% for f in flashes %}
+      <p class="flash flash-{{ f.kind }}" role="{{ 'alert' if f.kind == 'error' else 'status' }}">{{ f.message }}</p>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer>Torrent Scout {{ version }}</footer>
+</body>
+</html>
