@@ -55,7 +55,9 @@ def test_create_preview_and_edit_search(client, fake_jackett):
     fake_jackett.add("Show.S01E01.2160p.WEB-DL")
     fake_jackett.add("Show.S01E01.1080p.WEB-DL")
     page = client.get("/searches/new?q=Show")
-    assert page.status_code == 200 and "TestTracker" in page.text
+    assert page.status_code == 200
+    assert "Could not load indexers" not in page.text, page.text.split("Could not load indexers")[1][:300]
+    assert "TestTracker" in page.text
 
     form = {"query": "Show 2160p", "mode": "all", "min_seeders": "1", "strict_match": "on"}
     preview = client.post("/searches", data={**form, "action": "preview"}, headers=ORIGIN)
@@ -84,7 +86,9 @@ def test_create_preview_and_edit_search(client, fake_jackett):
 def test_settings_pages(client):
     sign_in(client)
     page = client.get("/settings")
-    assert page.status_code == 200 and "2 configured indexers" in page.text
+    assert page.status_code == 200
+    assert 'flash-error' not in page.text, page.text.split('flash-error')[1][:300]
+    assert "2 configured indexers" in page.text
     r = client.post("/settings/jackett", data={"jackett_url": "http://jackett:9117/UI/Dashboard", "jackett_api_key": ""},
                     headers=ORIGIN)
     assert r.status_code == 303

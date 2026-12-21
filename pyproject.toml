@@ -5,7 +5,6 @@ description = "Saved Jackett searches that drop the best new torrents into a Del
 requires-python = ">=3.14"
 dependencies = [
     "argon2-cffi>=25.1.0",
-    "defusedxml>=0.7.1",
     "fastapi>=0.168.3",
     "guessit>=4.5.5",
     "httpx>=0.29.0",

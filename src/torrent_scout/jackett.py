@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import re
+import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import httpx
-from defusedxml import ElementTree
 
 from .magnet import magnet_infohash
 
@@ -142,10 +142,14 @@ class JackettClient:
             [("t", "indexers"), ("configured", "true")],
             timeout=30,
         )
+        # Stdlib parser: with expat >= 2.4.1 it is not open to entity-expansion
+        # attacks and never fetches external entities; the source is your own Jackett anyway.
+        if b"<!DOCTYPE" in resp.content[:512].upper():
+            raise JackettError("Jackett returned an unexpected document.")
         try:
             root = ElementTree.fromstring(resp.content)
-        except Exception as exc:
-            raise JackettError("Jackett returned something that is not an indexer list.") from exc
+        except ElementTree.ParseError as exc:
+            raise JackettError(f"Jackett returned something that is not an indexer list ({exc}).") from exc
         if root.tag == "error":
             raise JackettError(f"Jackett error: {root.get('description') or root.get('code')}")
         found = []
