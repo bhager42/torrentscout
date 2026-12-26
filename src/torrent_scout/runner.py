@@ -14,13 +14,14 @@ import httpx
 
 from .db import Database, Search, utcnow
 from .grabber import GrabError, fetch, write_to_watch
-from .jackett import JackettClient, JackettError, TorrentResult
+from .jackett import IndexerError, JackettClient, JackettError, TorrentResult
 from .parsing import QuerySpec, parse_query, parse_release, title_matches
-from .selector import Decision, Filters, Owned, choose
+from .selector import Candidate, Decision, Filters, Owned, choose
 
 log = logging.getLogger(__name__)
 
 MAX_LOG_LINES = 1500
+MAX_FALLBACK_ROUNDS = 2  # how often to try the next best copy after failed downloads
 MAX_SEASON = 40  # ignore absurd "season" numbers when expanding per-season searches
 
 
@@ -55,6 +56,36 @@ class Outcome:
     lines: list[str] = field(default_factory=list)
     run_id: int | None = None
     skipped_seasons: list[int] = field(default_factory=list)  # preview only: not searched
+    searched: bool = False  # at least one indexer answered
+    indexer_errors: list[str] = field(default_factory=list)
+    failed: int = 0  # releases that could not be downloaded, fallback copies included
+
+    def note_indexer_error(self, message: str) -> None:
+        self.lines.append(f"indexer error  {message}")
+        if message not in self.indexer_errors:
+            self.indexer_errors.append(message)
+
+    @property
+    def failed_text(self) -> str:
+        return f"{self.failed} download{'s' if self.failed != 1 else ''} failed"
+
+    @property
+    def warning(self) -> str | None:
+        """Problems that did not stop the run."""
+        parts = [self.failed_text] if self.failed else []
+        if self.indexer_errors:
+            parts.append(f"indexer problems: {summarize(self.indexer_errors)}")
+        return "; ".join(parts) or None
+
+
+def summarize(messages: list[str], limit: int = 3) -> str:
+    more = f" (+{len(messages) - limit} more, see the run log)" if len(messages) > limit else ""
+    return "; ".join(messages[:limit]) + more
+
+
+def _offer(result: TorrentResult) -> tuple[str, str | None]:
+    """One indexer's offer of a torrent, recognizable when several queries return it."""
+    return (result.indexer, result.guid or result.link or result.magnet)
 
 
 def filters_for(search: Search, resolution: str | None) -> Filters:
@@ -103,45 +134,164 @@ class Runner:
             await self.sleep(self.rng.uniform(low, high))
 
     async def _query(
-        self, client: JackettClient, search: Search, text: str, out: Outcome, *, pause_first: bool = False
+        self, client: JackettClient, search: Search, text: str, out: Outcome, failed: set[str],
+        *, pause_first: bool = False,
     ) -> list[TorrentResult]:
+        """Search each indexer. One that fails is noted, added to ``failed`` and not asked again in this run."""
         results: list[TorrentResult] = []
-        for n, indexer in enumerate(search.indexers or ["all"]):
-            if n or pause_first:
+        pause = pause_first
+        for indexer in search.indexers or ["all"]:
+            if indexer in failed:
+                continue
+            if pause:
                 await self._pause("indexer_delay_min_seconds", "indexer_delay_max_seconds")
-            resp = await client.search(text, indexer, search.categories)
+            pause = True
+            try:
+                resp = await client.search(text, indexer, search.categories)
+            except IndexerError as exc:
+                failed.add(indexer)
+                out.note_indexer_error(f"{indexer}: {exc}")
+                continue
             out.lines.append(f"search '{text}' on {indexer}: {len(resp.results)} results")
-            out.lines += [f"indexer error  {e}" for e in resp.errors]
+            for error in resp.errors:
+                out.note_indexer_error(error)
+            if resp.errors and not resp.indexers_ok:
+                failed.add(indexer)
+            else:
+                out.searched = True
             results += resp.results
         return results
 
-    async def evaluate(self, search: Search, out: Outcome, *, expand_seasons: bool = True) -> Decision:
-        spec = parse_query(search.query, search.resolution)
+    async def _collect(
+        self, search: Search, spec: QuerySpec, out: Outcome, *, expand_seasons: bool = True
+    ) -> list[TorrentResult]:
         client = self.jackett()
-        results = await self._query(client, search, spec.search_text, out)
-        keys, hashes, guids = self.db.owned_sets()
-        seasons = seasons_to_search(search, spec, results, keys)
+        failed: set[str] = set()
+        results = await self._query(client, search, spec.search_text, out, failed)
+        seasons = seasons_to_search(search, spec, results, self.db.owned_sets()[0])
         if seasons and expand_seasons:
             for season in seasons:
-                results += await self._query(client, search, spec.season_text(season), out, pause_first=True)
+                results += await self._query(
+                    client, search, spec.season_text(season), out, failed, pause_first=True
+                )
         elif seasons:
             out.skipped_seasons = seasons
             labels = ", ".join(f"S{s:02d}" for s in seasons)
             out.lines.append(f"per-season search: a real run also searches {labels} (skipped in preview)")
         out.results = len(results)
-        decision = choose(results, spec, filters_for(search, spec.resolution), Owned(keys, hashes, guids))
+        if out.indexer_errors and not out.searched:
+            out.error = f"No indexer could be searched: {summarize(out.indexer_errors)}"
+        return results
+
+    def _choose(self, search: Search, spec: QuerySpec, results: list[TorrentResult], out: Outcome) -> Decision:
+        decision = choose(results, spec, filters_for(search, spec.resolution), Owned(*self.db.owned_sets()))
         out.matched = decision.matched
         out.decision = decision
+        out.lines += decision.log
         return decision
 
     async def preview(self, search: Search) -> Outcome:
         out = Outcome()
+        spec = parse_query(search.query, search.resolution)
         try:
-            decision = await self.evaluate(search, out, expand_seasons=False)
-            out.lines += decision.log
+            results = await self._collect(search, spec, out, expand_seasons=False)
+            self._choose(search, spec, results, out)
         except JackettError as exc:
             out.error = str(exc)
         return out
+
+    async def _grab_all(
+        self, search: Search, spec: QuerySpec, results: list[TorrentResult], pending: list[Candidate], out: Outcome
+    ) -> None:
+        """Download the chosen releases; when one fails, fall back to the next best copy.
+
+        Fallback rounds are limited so a site that refuses every download is not hammered.
+        """
+        failed: list[Candidate] = []
+        duplicates: list[Candidate] = []  # content already owned under another name
+        pause = False
+        for attempt in range(1 + MAX_FALLBACK_ROUNDS):
+            failed_before = len(failed)
+            for cand in pending:
+                if pause:
+                    await self._pause("grab_delay_min_seconds", "grab_delay_max_seconds")
+                pause = True
+                if not await self._grab(search, cand, failed, duplicates, out):
+                    return
+            if len(failed) == failed_before or attempt == MAX_FALLBACK_ROUNDS:
+                break
+            dead = {_offer(c.result) for c in failed}
+            alive = [r for r in results if _offer(r) not in dead]
+            decision = choose(alive, spec, filters_for(search, spec.resolution), self._owned_with(duplicates))
+            pending = decision.chosen
+            if not pending:
+                break
+            out.lines.append("trying the next best copy of failed downloads")
+            out.lines += [line for line in decision.log if line.startswith("GRAB")]
+
+        owned = self._owned_with(duplicates)
+        out.failed = len({tuple(c.keys) for c in failed if not owned.conflicts(c.keys)})
+
+    def _owned_with(self, extra: list[Candidate]) -> Owned:
+        owned = Owned(*self.db.owned_sets())
+        for cand in extra:
+            owned.add(cand)
+        return owned
+
+    async def _grab(
+        self, search: Search, cand: Candidate, failed: list[Candidate], duplicates: list[Candidate], out: Outcome
+    ) -> bool:
+        """Fetch, write and record one release. False means the run must stop."""
+        title = cand.result.title
+        if self._deleted(search, out):
+            return False
+        try:
+            payload = await fetch(self.http, cand.result)
+        except GrabError as exc:
+            out.lines.append(f"FAIL  {title} - {exc}")
+            failed.append(cand)
+            return True
+        # Checked again after the download: a file must never be written that cannot be
+        # recorded. There is no await from here on, so nothing can change in between.
+        if self._deleted(search, out):
+            return False
+        if payload.infohash and self.db.one("SELECT 1 FROM torrents WHERE infohash = ?", (payload.infohash,)):
+            out.lines.append(f"skip  {title} - same torrent already downloaded")
+            duplicates.append(cand)
+            return True
+        try:
+            file_name = write_to_watch(self.watch_dir, title, payload)
+        except OSError as exc:
+            out.error = f"Cannot write to watch folder {self.watch_dir}: {exc.strerror or exc}"
+            out.lines.append(f"FAIL  {title} - {out.error}")
+            return False
+        self.db.add_torrent(
+            {
+                "search_id": search.id,
+                "title": title,
+                "indexer": cand.result.indexer,
+                "infohash": payload.infohash,
+                "guid": cand.result.guid,
+                "details_url": cand.result.details_url,
+                "size": cand.result.size,
+                "seeders": cand.result.seeders,
+                "published_at": cand.result.published.isoformat() if cand.result.published else None,
+                "quality": cand.release.quality_label,
+                "file_name": file_name,
+                "kind": payload.kind,
+                "grabbed_at": utcnow().isoformat(),
+            },
+            cand.keys,
+        )
+        out.grabbed += 1
+        out.lines.append(f"sent  {file_name}")
+        return True
+
+    def _deleted(self, search: Search, out: Outcome) -> bool:
+        if self.db.get_search(search.id) is not None:
+            return False
+        out.error = "The search was deleted while it was running."
+        return True
 
     async def run(self, search_id: int, trigger: str) -> Outcome:
         out = Outcome()
@@ -152,65 +302,31 @@ class Runner:
         run_id = self.db.start_run(search_id, trigger)
         out.run_id = run_id
         started = utcnow()
+        spec = parse_query(search.query, search.resolution)
         try:
-            decision = await self.evaluate(search, out)
-            out.lines += decision.log
-            for n, cand in enumerate(decision.chosen):
-                if n:
-                    await self._pause("grab_delay_min_seconds", "grab_delay_max_seconds")
-                try:
-                    payload = await fetch(self.http, cand.result)
-                except GrabError as exc:
-                    out.lines.append(f"FAIL  {cand.result.title} - {exc}")
-                    continue
-                if payload.infohash and self.db.one(
-                    "SELECT 1 FROM torrents WHERE infohash = ?", (payload.infohash,)
-                ):
-                    out.lines.append(f"skip  {cand.result.title} - same torrent already downloaded")
-                    continue
-                try:
-                    file_name = write_to_watch(self.watch_dir, cand.result.title, payload)
-                except OSError as exc:
-                    out.error = f"Cannot write to watch folder {self.watch_dir}: {exc.strerror or exc}"
-                    out.lines.append(f"FAIL  {cand.result.title} - {out.error}")
-                    break
-                self.db.add_torrent(
-                    {
-                        "search_id": search.id,
-                        "title": cand.result.title,
-                        "indexer": cand.result.indexer,
-                        "infohash": payload.infohash,
-                        "guid": cand.result.guid,
-                        "details_url": cand.result.details_url,
-                        "size": cand.result.size,
-                        "seeders": cand.result.seeders,
-                        "published_at": cand.result.published.isoformat() if cand.result.published else None,
-                        "quality": cand.release.quality_label,
-                        "file_name": file_name,
-                        "kind": payload.kind,
-                        "grabbed_at": utcnow().isoformat(),
-                    },
-                    cand.keys,
-                )
-                out.grabbed += 1
-                out.lines.append(f"sent  {file_name}")
+            results = await self._collect(search, spec, out)
+            decision = self._choose(search, spec, results, out)
+            await self._grab_all(search, spec, results, decision.chosen, out)
         except JackettError as exc:
             out.error = str(exc)
         except Exception as exc:  # keep the scheduler alive; record what happened
             log.exception("run of search %s failed", search_id)
             out.error = f"Unexpected error: {type(exc).__name__}: {exc}"
 
+        status = f"{out.grabbed} new" if out.grabbed else "Nothing new"
+        if out.failed and not out.grabbed and not out.error:
+            out.error = f"{out.failed_text} (see the run log)"
         if out.error:
             out.lines.append(f"ERROR {out.error}")
             status = f"Error: {out.error}"
-        else:
-            status = f"{out.grabbed} new" if out.grabbed else "Nothing new"
+        elif out.warning:
+            status = f"Warning: {status}; {out.warning}"
         lines = out.lines
         if len(lines) > MAX_LOG_LINES:
             lines = lines[:MAX_LOG_LINES] + [f"... {len(out.lines) - MAX_LOG_LINES} more lines"]
         self.db.finish_run(
             run_id, results=out.results, matched=out.matched, grabbed=out.grabbed, error=out.error,
-            log="\n".join(lines),
+            warning=out.warning, log="\n".join(lines),
         )
         if self.db.get_search(search_id):
             self.db.mark_run(search_id, status, started, self.next_run_time())

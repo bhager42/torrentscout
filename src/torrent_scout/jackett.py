@@ -16,6 +16,10 @@ class JackettError(Exception):
     pass
 
 
+class IndexerError(JackettError):
+    """One search request failed; Jackett itself may still answer for other indexers."""
+
+
 @dataclass(slots=True)
 class Indexer:
     id: str
@@ -43,6 +47,7 @@ class TorrentResult:
 class SearchResponse:
     results: list[TorrentResult]
     errors: list[str]
+    indexers_ok: int = 0  # indexers that answered without an error
 
 
 # Common torznab categories for the search form.
@@ -134,16 +139,18 @@ class JackettClient:
         try:
             resp = await self.http.get(url, params=[("apikey", self.api_key), *params], timeout=timeout)
         except httpx.TimeoutException as exc:
-            raise JackettError(f"Jackett did not answer within {timeout:.0f}s.") from exc
+            raise IndexerError(f"Jackett did not answer within {timeout:.0f}s.") from exc
         except httpx.HTTPError as exc:
-            raise JackettError(
+            # No connection at all affects every indexer; a dropped one only this request.
+            error = JackettError if isinstance(exc, httpx.ConnectError) else IndexerError
+            raise error(
                 f"Cannot reach Jackett at {self.base_url} ({type(exc).__name__}). "
                 "Inside Docker, use the NAS IP address (e.g. http://192.168.1.10:9117), not localhost."
             ) from exc
         if resp.status_code in (401, 403):
             raise JackettError("Jackett rejected the API key (copy it from the top right of the Jackett dashboard).")
         if resp.status_code >= 400:
-            raise JackettError(f"Jackett returned HTTP {resp.status_code} for {path.split('?')[0]}.")
+            raise IndexerError(f"Jackett returned HTTP {resp.status_code} for {path.split('?')[0]}.")
         return resp
 
     async def indexers(self) -> list[Indexer]:
@@ -178,10 +185,11 @@ class JackettClient:
         try:
             data = resp.json()
         except ValueError as exc:
-            raise JackettError("Jackett returned an invalid search response.") from exc
+            raise IndexerError("Jackett returned an invalid search response.") from exc
         results = [r for r in (parse_result(i) for i in data.get("Results") or []) if r]
         errors = []
-        for ix in data.get("Indexers") or []:
+        indexers = data.get("Indexers") or []
+        for ix in indexers:
             if ix.get("Error"):
                 errors.append(f"{ix.get('Name') or ix.get('ID')}: {short_error(ix['Error'])}")
-        return SearchResponse(results=results, errors=errors)
+        return SearchResponse(results=results, errors=errors, indexers_ok=len(indexers) - len(errors))

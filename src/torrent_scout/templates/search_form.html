@@ -112,6 +112,7 @@
   {% else %}
     <p>{{ preview.results }} results, {{ preview.matched }} match the filters, <strong>{{ preview.decision.chosen | length }}</strong> would be downloaded now.
        Nothing was downloaded.</p>
+    {% if preview.warning %}<p class="flash flash-warn" role="status">{{ preview.warning }}</p>{% endif %}
     {% if preview.skipped_seasons %}
     <p class="hint">Preview only ran the main search. A real run also searches
       {% for s in preview.skipped_seasons %}<code>S{{ '%02d' % s }}</code>{% if not loop.last %}, {% endif %}{% endfor %}

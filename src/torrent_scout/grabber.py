@@ -78,9 +78,12 @@ def _magnet_payload(uri: str) -> Payload:
     return Payload("magnet", (uri.strip() + "\n").encode(), magnet_infohash(uri))
 
 
-def safe_filename(title: str, limit: int = 150) -> str:
+def safe_filename(title: str, limit: int = 150, max_bytes: int = 200) -> str:
+    """File systems limit names to 255 *bytes*; max_bytes leaves room for the hash,
+    extension and temporary-file affixes added by write_to_watch."""
     name = re.sub(r"[^\w.\- \[\]()]+", "_", title, flags=re.UNICODE).strip(" ._")
-    return (name or "torrent")[:limit]
+    name = name[:limit].encode()[:max_bytes].decode(errors="ignore").rstrip(" ._")
+    return name or "torrent"
 
 
 def write_to_watch(watch_dir: Path, title: str, payload: Payload) -> str:

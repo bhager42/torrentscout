@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import config
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS runs (
     matched     INTEGER NOT NULL DEFAULT 0,
     grabbed     INTEGER NOT NULL DEFAULT 0,
     error       TEXT,
+    warning     TEXT,                           -- finished, but some indexers or downloads failed
     log         TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS runs_search ON runs(search_id, started_at);
@@ -182,6 +183,9 @@ class Database:
         columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(searches)")}
         if "season_search" not in columns:  # added in schema 2
             self.conn.execute("ALTER TABLE searches ADD COLUMN season_search INTEGER NOT NULL DEFAULT 0")
+        columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(runs)")}
+        if "warning" not in columns:  # added in schema 3
+            self.conn.execute("ALTER TABLE runs ADD COLUMN warning TEXT")
 
     def close(self) -> None:
         self.conn.close()
@@ -357,12 +361,13 @@ class Database:
         return int(cur.lastrowid or 0)
 
     def finish_run(
-        self, run_id: int, *, results: int, matched: int, grabbed: int, error: str | None, log: str
+        self, run_id: int, *, results: int, matched: int, grabbed: int, error: str | None, log: str,
+        warning: str | None = None,
     ) -> None:
         self.execute(
-            "UPDATE runs SET finished_at = ?, results = ?, matched = ?, grabbed = ?, error = ?, log = ? "
+            "UPDATE runs SET finished_at = ?, results = ?, matched = ?, grabbed = ?, error = ?, warning = ?, log = ? "
             "WHERE id = ?",
-            (to_iso(utcnow()), results, matched, grabbed, error, log, run_id),
+            (to_iso(utcnow()), results, matched, grabbed, error, warning, log, run_id),
         )
         # Keep the last 50 runs per search.
         self.execute(

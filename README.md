@@ -31,6 +31,10 @@ Each release gets identity keys (`ep:the bear:3:1`, `season:the bear:2`, `movie:
    (from any search). A season pack covers its episodes; a pack is only taken when no episode of that season is owned and single
    episodes aren't available in a better resolution.
 
+5. **When something fails**: if a download fails, the next best copy is tried (at most two fallback rounds per run). An indexer
+   that fails is left out for the rest of that run and the others still count. Searches show **Warning** when part of a run
+   failed and **Error** when nothing could be searched or downloaded.
+
 ### Indexer result limits
 
 Jackett only returns the first pages from each site, newest first (1337x: 80 results). To make those count:

@@ -1,6 +1,8 @@
 import asyncio
 from datetime import UTC, datetime
 
+import httpx
+
 from torrent_scout.db import Database, utcnow
 from torrent_scout.runner import Runner
 
@@ -163,7 +165,7 @@ def test_old_database_gains_season_search_column(tmp_path):
     database = Database(path)
     try:
         assert database.list_searches()[0].season_search is False
-        assert database.one("PRAGMA user_version")[0] == 2
+        assert database.one("PRAGMA user_version")[0] == 3
     finally:
         database.close()
 
@@ -182,3 +184,118 @@ def test_watch_folder_that_refuses_chmod(db, http, fake_jackett, tmp_path, monke
     out = run(Runner(db, http, watch).run(new_search(db), "manual"))
     assert out.error is None and out.grabbed == 1, out.lines
     assert [p.suffix for p in watch.iterdir()] == [".torrent"]  # no leftover .part file
+
+
+def test_deleting_a_search_mid_run_writes_nothing_unrecorded(db, http, fake_jackett, tmp_path):
+    fake_jackett.add("Show.S01E01.1080p.WEB-DL")
+    fake_jackett.add("Show.S01E02.1080p.WEB-DL")
+    db.set_setting("grab_delay_max_seconds", "1")
+    search_id = new_search(db)
+
+    async def delete_during_pause(_seconds):
+        db.delete_search(search_id)
+
+    watch = tmp_path / "watch"
+    out = run(Runner(db, http, watch, sleep=delete_during_pause).run(search_id, "manual"))
+    assert "deleted" in out.error
+    assert len(list(watch.iterdir())) == db.list_torrents()[1] == 1
+    assert len(fake_jackett.downloads) == 1
+
+
+def test_deleting_a_search_during_a_download_writes_nothing(db, fake_jackett, tmp_path):
+    fake_jackett.add("Show.S01E01.1080p.WEB-DL")
+    search_id = new_search(db)
+
+    def handler(request):
+        if "/dl/" in request.url.path:
+            db.delete_search(search_id)
+        return fake_jackett.handler(request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    out = run(Runner(db, client, tmp_path / "watch").run(search_id, "manual"))
+    assert "deleted" in out.error and out.grabbed == 0
+    assert not (tmp_path / "watch").exists() and db.list_torrents()[1] == 0
+
+
+DEAD = "http://jackett:9117/dead"
+
+
+def test_failed_download_falls_back_to_next_best_copy(db, http, fake_jackett, tmp_path):
+    fake_jackett.add("Show.S01E01.1080p.BluRay-DEAD", Link=DEAD)
+    fake_jackett.add("Show.S01E01.1080p.WEB-DL-GOOD")
+    fake_jackett.add("Show.S01E01.1080p.HDTV-WORSE")
+    fake_jackett.add("Show.S01E02.1080p.WEB-DL-GOOD")
+    search_id = new_search(db)
+    out = run(Runner(db, http, tmp_path / "watch").run(search_id, "manual"))
+    assert out.error is None and out.warning is None and out.failed == 0
+    assert {t["title"] for t in db.list_torrents()[0]} == {
+        "Show.S01E01.1080p.WEB-DL-GOOD", "Show.S01E02.1080p.WEB-DL-GOOD",
+    }
+    assert db.get_search(search_id).last_status == "2 new"
+
+
+def test_all_downloads_failing_is_an_error_with_limited_attempts(db, fake_jackett, tmp_path):
+    for n in range(6):
+        fake_jackett.add(f"Show.S01E01.1080p.WEB-DL-G{n}", Link=f"{DEAD}/{n}")
+    attempts = []
+
+    def handler(request):
+        if "/dead/" in request.url.path:
+            attempts.append(request.url.path)
+        return fake_jackett.handler(request)
+
+    search_id = new_search(db)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    out = run(Runner(db, client, tmp_path / "watch").run(search_id, "manual"))
+    assert out.grabbed == 0 and "1 download failed" in out.error
+    assert len(attempts) == len(set(attempts)) == 3
+    assert db.get_search(search_id).last_status.startswith("Error")
+
+
+def test_some_downloads_failing_is_a_warning(db, http, fake_jackett, tmp_path):
+    fake_jackett.add("Show.S01E01.1080p.WEB-DL", Link=DEAD)
+    fake_jackett.add("Show.S01E02.1080p.WEB-DL")
+    search_id = new_search(db)
+    out = run(Runner(db, http, tmp_path / "watch").run(search_id, "manual"))
+    assert out.error is None and out.grabbed == 1
+    assert db.get_search(search_id).last_status == "Warning: 1 new; 1 download failed"
+    assert db.list_runs(search_id)[0]["warning"] == "1 download failed"
+
+
+def test_one_failing_indexer_keeps_the_others_results(db, fake_jackett, tmp_path):
+    _season_results(fake_jackett)
+    bad = []
+
+    def handler(request):
+        if "/bad/" in request.url.path:
+            bad.append(request.url.path)
+            raise httpx.ReadTimeout("slow")
+        return fake_jackett.handler(request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    search_id = new_search(db, indexers=["bad", "testtracker"], season_search=True)
+    out = run(Runner(db, client, tmp_path / "watch").run(search_id, "manual"))
+    assert out.error is None and out.grabbed == 2
+    assert "bad: Jackett did not answer" in out.warning
+    assert len(bad) == 1  # not asked again for every season
+
+
+def test_indexer_errors_are_visible(db, tmp_path):
+    reply = {"Results": [], "Indexers": [{"Name": "1337x", "Error": "Challenge detected"}]}
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=reply)))
+    runner = Runner(db, client, tmp_path / "watch")
+    search_id = new_search(db)
+    assert "1337x: Challenge detected" in run(runner.run(search_id, "manual")).error
+    assert db.get_search(search_id).last_status.startswith("Error")
+
+    reply["Indexers"].append({"Name": "Other", "Error": None})  # one indexer works: only a warning
+    out = run(runner.run(search_id, "manual"))
+    assert out.error is None and "1337x" in out.warning
+    assert db.get_search(search_id).last_status.startswith("Warning: Nothing new")
+
+
+def test_long_non_latin_title_is_written(db, http, fake_jackett, tmp_path):
+    fake_jackett.add("Show.S01E01.1080p.WEB-DL " + "Русский перевод " * 10)
+    fake_jackett.add("Show.S01E02.1080p.WEB-DL")
+    out = run(Runner(db, http, tmp_path / "watch").run(new_search(db), "manual"))
+    assert out.error is None and out.grabbed == 2
