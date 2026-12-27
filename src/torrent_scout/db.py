@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import config
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -70,6 +70,15 @@ CREATE TABLE IF NOT EXISTS torrent_keys (
     PRIMARY KEY (torrent_id, key)
 );
 CREATE INDEX IF NOT EXISTS torrent_keys_key ON torrent_keys(key);
+
+-- Listings whose info hash was only known after downloading and turned out to be
+-- a torrent we already had. Remembered so they are not fetched again on every run.
+CREATE TABLE IF NOT EXISTS known_hashes (
+    indexer  TEXT NOT NULL,
+    guid     TEXT NOT NULL,
+    infohash TEXT NOT NULL,
+    PRIMARY KEY (indexer, guid)
+);
 
 CREATE TABLE IF NOT EXISTS runs (
     id          INTEGER PRIMARY KEY,
@@ -347,6 +356,24 @@ class Database:
             (*params, limit, offset),
         )
         return rows, int(total_row["n"] if total_row else 0)
+
+    def has_infohash(self, infohash: str) -> bool:
+        return self.one("SELECT 1 FROM torrents WHERE infohash = ?", (infohash,)) is not None
+
+    def remember_hash(self, indexer: str, guid: str, infohash: str) -> None:
+        self.execute(
+            "INSERT INTO known_hashes(indexer, guid, infohash) VALUES (?, ?, ?) "
+            "ON CONFLICT(indexer, guid) DO UPDATE SET infohash = excluded.infohash",
+            (indexer, guid, infohash),
+        )
+
+    def is_known_duplicate(self, indexer: str, guid: str) -> bool:
+        """The listing leads to a torrent that is (still) in the history."""
+        return self.one(
+            "SELECT 1 FROM known_hashes k JOIN torrents t ON t.infohash = k.infohash "
+            "WHERE k.indexer = ? AND k.guid = ?",
+            (indexer, guid),
+        ) is not None
 
     def forget_torrent(self, torrent_id: int) -> None:
         self.execute("DELETE FROM torrents WHERE id = ?", (torrent_id,))

@@ -37,13 +37,20 @@ def seasons_to_search(
     if not search.season_search or search.mode != "all" or spec.seasons:
         return []
     seen: set[int] = set()
+    # Owned packs are stored under the release's title, which can differ from the
+    # query's: "Doctor Who 2005" finds releases titled "doctor who".
+    titles = {spec.title}
     for result in results:
         rel = parse_release(result.title)
         if rel.kind in ("episode", "season") and title_matches(spec, rel, search.strict_match):
             seen.update(s for s in rel.seasons if 0 < s <= MAX_SEASON)
+            if title_matches(spec, rel, strict=True):
+                titles.add(rel.title)
     if not seen:
         return []
-    return [s for s in range(1, max(seen) + 1) if f"season:{spec.title}:{s}" not in owned_keys]
+    return [
+        s for s in range(1, max(seen) + 1) if not any(f"season:{title}:{s}" in owned_keys for title in titles)
+    ]
 
 
 @dataclass(slots=True)
@@ -168,7 +175,8 @@ class Runner:
         client = self.jackett()
         failed: set[str] = set()
         results = await self._query(client, search, spec.search_text, out, failed)
-        seasons = seasons_to_search(search, spec, results, self.db.owned_sets()[0])
+        # Parsing hundreds of names takes seconds; a worker thread keeps the web UI responsive.
+        seasons = await asyncio.to_thread(seasons_to_search, search, spec, results, self.db.owned_sets()[0])
         if seasons and expand_seasons:
             for season in seasons:
                 results += await self._query(
@@ -183,8 +191,9 @@ class Runner:
             out.error = f"No indexer could be searched: {summarize(out.indexer_errors)}"
         return results
 
-    def _choose(self, search: Search, spec: QuerySpec, results: list[TorrentResult], out: Outcome) -> Decision:
-        decision = choose(results, spec, filters_for(search, spec.resolution), Owned(*self.db.owned_sets()))
+    async def _choose(self, search: Search, spec: QuerySpec, results: list[TorrentResult], out: Outcome) -> Decision:
+        owned = Owned(*self.db.owned_sets())
+        decision = await asyncio.to_thread(choose, results, spec, filters_for(search, spec.resolution), owned)
         out.matched = decision.matched
         out.decision = decision
         out.lines += decision.log
@@ -195,7 +204,7 @@ class Runner:
         spec = parse_query(search.query, search.resolution)
         try:
             results = await self._collect(search, spec, out, expand_seasons=False)
-            self._choose(search, spec, results, out)
+            await self._choose(search, spec, results, out)
         except JackettError as exc:
             out.error = str(exc)
         return out
@@ -213,6 +222,10 @@ class Runner:
         for attempt in range(1 + MAX_FALLBACK_ROUNDS):
             failed_before = len(failed)
             for cand in pending:
+                if cand.result.guid and self.db.is_known_duplicate(cand.result.indexer, cand.result.guid):
+                    out.lines.append(f"skip  {cand.result.title} - same torrent already downloaded")
+                    duplicates.append(cand)
+                    continue
                 if pause:
                     await self._pause("grab_delay_min_seconds", "grab_delay_max_seconds")
                 pause = True
@@ -222,7 +235,8 @@ class Runner:
                 break
             dead = {_offer(c.result) for c in failed}
             alive = [r for r in results if _offer(r) not in dead]
-            decision = choose(alive, spec, filters_for(search, spec.resolution), self._owned_with(duplicates))
+            owned = self._owned_with(duplicates)
+            decision = await asyncio.to_thread(choose, alive, spec, filters_for(search, spec.resolution), owned)
             pending = decision.chosen
             if not pending:
                 break
@@ -255,7 +269,9 @@ class Runner:
         # recorded. There is no await from here on, so nothing can change in between.
         if self._deleted(search, out):
             return False
-        if payload.infohash and self.db.one("SELECT 1 FROM torrents WHERE infohash = ?", (payload.infohash,)):
+        if payload.infohash and self.db.has_infohash(payload.infohash):
+            if cand.result.guid:
+                self.db.remember_hash(cand.result.indexer, cand.result.guid, payload.infohash)
             out.lines.append(f"skip  {title} - same torrent already downloaded")
             duplicates.append(cand)
             return True
@@ -305,7 +321,7 @@ class Runner:
         spec = parse_query(search.query, search.resolution)
         try:
             results = await self._collect(search, spec, out)
-            decision = self._choose(search, spec, results, out)
+            decision = await self._choose(search, spec, results, out)
             await self._grab_all(search, spec, results, decision.chosen, out)
         except JackettError as exc:
             out.error = str(exc)

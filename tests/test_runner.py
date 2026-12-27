@@ -165,7 +165,7 @@ def test_old_database_gains_season_search_column(tmp_path):
     database = Database(path)
     try:
         assert database.list_searches()[0].season_search is False
-        assert database.one("PRAGMA user_version")[0] == 3
+        assert database.one("PRAGMA user_version")[0] == 4
     finally:
         database.close()
 
@@ -299,3 +299,49 @@ def test_long_non_latin_title_is_written(db, http, fake_jackett, tmp_path):
     fake_jackett.add("Show.S01E02.1080p.WEB-DL")
     out = run(Runner(db, http, tmp_path / "watch").run(new_search(db), "manual"))
     assert out.error is None and out.grabbed == 2
+
+
+def test_known_duplicate_is_not_downloaded_again(db, http, fake_jackett, tmp_path):
+    # Two listings of one torrent; the info hash is only known after following the link.
+    titles = ["Show.S01E01.1080p.WEB", "Show.S01E02.1080p.WEB"]
+    fake_jackett.magnet_redirect.update(titles)
+    for title in titles:
+        fake_jackett.add(title)
+    runner, search_id = Runner(db, http, tmp_path / "watch"), new_search(db)
+    assert run(runner.run(search_id, "manual")).grabbed == 1
+    assert sorted(fake_jackett.downloads) == titles
+    out = run(runner.run(search_id, "manual"))
+    assert out.grabbed == 0 and len(fake_jackett.downloads) == 2
+    assert any("same torrent already downloaded" in line for line in out.lines)
+
+    db.forget_torrent(db.list_torrents()[0][0]["id"])  # forgetting must still allow a re-download
+    assert run(runner.run(search_id, "manual")).grabbed == 1
+
+
+def test_season_search_skips_owned_pack_when_query_has_a_year(db, http, fake_jackett, tmp_path):
+    fake_jackett.add("Show.2005.S02E01.1080p.WEB-DL")
+    pack = {"title": "x", "infohash": "c" * 40, "kind": "torrent", "grabbed_at": utcnow().isoformat()}
+    db.add_torrent(pack, ["season:show:1"])
+    search_id = new_search(db, query="Show 2005 1080p", season_search=True)
+    run(Runner(db, http, tmp_path / "watch").run(search_id, "manual"))
+    assert _queries(fake_jackett) == ["Show 2005 1080p", "Show 2005 S02 1080p"]
+
+
+def test_parsing_runs_outside_the_event_loop_thread(db, http, fake_jackett, tmp_path, monkeypatch):
+    """guessit is slow; on the event loop it would freeze the web UI."""
+    import threading
+
+    from torrent_scout import parsing
+
+    threads = set()
+
+    def guess(name):
+        threads.add(threading.current_thread())
+        return {}
+
+    monkeypatch.setattr(parsing, "_guess", guess)
+    fake_jackett.add("Show.S01E01.1080p.WEB-DL")
+    runner, search_id = Runner(db, http, tmp_path / "watch"), new_search(db, season_search=True)
+    run(runner.preview(db.get_search(search_id)))
+    run(runner.run(search_id, "manual"))
+    assert threads and threading.main_thread() not in threads

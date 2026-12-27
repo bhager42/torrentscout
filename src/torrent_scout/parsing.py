@@ -14,6 +14,7 @@ indexer offers it:
 from __future__ import annotations
 
 import re
+import threading
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
@@ -214,10 +215,14 @@ class Release:
         return 30  # unknown source: middle of the road
 
 
+_guess_lock = threading.Lock()  # a run and a preview may parse in two threads; guessit has global state
+
+
 @lru_cache(maxsize=4096)
 def _guess(name: str) -> dict:
     try:
-        return dict(guessit(name))
+        with _guess_lock:
+            return dict(guessit(name))
     except Exception:  # guessit can choke on odd names; treat as unparsed
         return {}
 
