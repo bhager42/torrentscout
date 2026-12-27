@@ -1,3 +1,5 @@
 """Torrent Scout: saved Jackett searches that feed a Deluge watch folder."""
 
-__version__ = "0.1.0"
+from importlib.metadata import version
+
+__version__ = version("torrent-scout")  # set in pyproject.toml; change it with `uv version --bump`

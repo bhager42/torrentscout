@@ -22,3 +22,12 @@ podman build -t torrent-scout:dev .
 - Be gentle with indexers: one search at a time, random gaps (Settings), no tight retry loops.
 - The Jackett download `Link` contains the API key: never log or store it.
 - Container runs as 568:568 with a read-only root filesystem; only `/data` and `/watch` are writable.
+
+## Versioning
+
+- Every pull request that changes the app (`src/`, `Dockerfile` or dependencies) must bump the version, in the same pull
+  request: `uv version --bump patch` for fixes, `uv version --bump minor` for features or database schema changes.
+  The version is shown in the footer and is what makes browsers load new CSS/JS, so check it before opening the pull request.
+- `pyproject.toml` is the only place the version is set (`uv version` also updates `uv.lock`; commit both).
+- After merging, once CI passes on `main`, tag the merge commit `vX.Y.Z` and push the tag; CI then publishes that image version.
+  Merging and tagging need the user's go-ahead.

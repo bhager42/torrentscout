@@ -1,6 +1,6 @@
 [project]
 name = "torrent-scout"
-version = "0.1.0"
+version = "0.2.0"
 description = "Saved Jackett searches that drop the best new torrents into a Deluge watch folder."
 requires-python = ">=3.14"
 dependencies = [
