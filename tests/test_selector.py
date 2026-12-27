@@ -102,3 +102,16 @@ def test_season_constraint_from_query():
 def test_movies_best_copy():
     results = [r("Movie.2023.1080p.BluRay.x264"), r("Movie.2023.2160p.WEB-DL"), r("Movie 2023 HDCAM")]
     assert titles(choose(results, parse_query("Movie"), Filters(), Owned())) == ["Movie.2023.2160p.WEB-DL"]
+
+
+def test_same_torrent_on_two_indexers_uses_the_better_offer():
+    def offer(indexer, seeders):
+        return TorrentResult(
+            title="Show.S01E01.1080p.WEB-DL", indexer=indexer, guid=indexer, infohash="a" * 40,
+            link="http://jackett/x", seeders=seeders,
+        )
+
+    for offers in ([offer("A", 0), offer("B", 5), offer("C", 100)], [offer("C", 100), offer("B", 5), offer("A", 0)]):
+        decision = choose(offers, parse_query("Show"), Filters(min_seeders=1), Owned())
+        assert [c.result.indexer for c in decision.chosen] == ["C"]
+        assert decision.matched == 1

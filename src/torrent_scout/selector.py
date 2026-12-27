@@ -133,19 +133,21 @@ def _reject_reason(cand: Candidate, spec: QuerySpec, f: Filters, owned: Owned) -
 
 def choose(results: list[TorrentResult], spec: QuerySpec, f: Filters, owned: Owned) -> Decision:
     decision = Decision()
-    passing: list[Candidate] = []
-    seen_ids: set[str] = set()
+    best_offer: dict[str, Candidate] = {}  # per torrent; several indexers may list the same one
+    seen_rows: set[tuple] = set()
     for res in results:
         ident = res.infohash or res.guid or res.title
-        if ident in seen_ids:  # same torrent from two indexers / duplicate rows
+        row = (ident, res.indexer, res.guid)
+        if row in seen_rows:  # the same listing, returned by more than one query
             continue
-        seen_ids.add(ident)
+        seen_rows.add(row)
         cand = Candidate(res, parse_release(res.title))
         reason = _reject_reason(cand, spec, f, owned)
         if reason:
             decision.log.append(f"skip  {res.title}  [{res.indexer}] - {reason}")
-        else:
-            passing.append(cand)
+        elif ident not in best_offer or cand.score > best_offer[ident].score:
+            best_offer[ident] = cand
+    passing = list(best_offer.values())
     decision.matched = len(passing)
 
     by_score = sorted(passing, key=lambda c: c.score, reverse=True)

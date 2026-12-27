@@ -101,7 +101,8 @@ Jackett at a time. After the NAS was off, overdue searches run one by one with t
 - **Forgot the password**: `sudo docker exec -it torrent-scout torrent-scout-reset-password`
 - **Backup**: the named volume holds `torrent-scout.db` (SQLite, WAL mode). Stop the app, or use `sqlite3 .backup`.
 - **Logs**: TrueNAS Apps → torrent-scout → Logs.
-- **Reverse proxy/HTTPS**: set `SECURE_COOKIES=true`. Forwarded headers are honoured.
+- **Reverse proxy/HTTPS**: set `SECURE_COOKIES=true` and `FORWARDED_ALLOW_IPS` to the proxy's IP address, as the app sees it.
+  Without a proxy, leave both alone. Don't use `*`: it lets anyone get around the login lockout.
 
 | Env variable | Default | Purpose |
 | --- | --- | --- |
@@ -109,6 +110,7 @@ Jackett at a time. After the NAS was off, overdue searches run one by one with t
 | `ADMIN_PASSWORD` | – | Sets the password on first start if none is stored |
 | `TZ` | UTC | Times shown in the UI |
 | `SECURE_COOKIES` | `false` | Only send the session cookie over HTTPS |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxy whose `X-Forwarded-*` headers are trusted |
 | `DATA_DIR`, `WATCH_DIR` | `/data`, `/watch` | Paths inside the container |
 | `INTERVAL_HOURS`, `JITTER_HOURS`, `GAP_MIN_MINUTES`, ... | see Settings | First values for the schedule |
 

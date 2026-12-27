@@ -152,3 +152,12 @@ def test_run_problems_are_shown(client, fake_jackett):
     for path in ("/", f"/searches/{search_id}", f"/runs/{run_id}"):
         assert "1337x is down" in client.get(path).text, path
     assert "badge-warn" in client.get("/").text
+
+
+def test_container_does_not_trust_forwarded_headers_from_everyone():
+    """Trusting X-Forwarded-For from any client lets it dodge the login lockout."""
+    from pathlib import Path
+
+    dockerfile = (Path(__file__).parent.parent / "Dockerfile").read_text()
+    command = next(line for line in dockerfile.splitlines() if line.startswith("CMD"))
+    assert "uvicorn" in command and "forwarded-allow-ips" not in command
