@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import UTC, datetime
 
 import httpx
@@ -165,7 +166,7 @@ def test_old_database_gains_season_search_column(tmp_path):
     database = Database(path)
     try:
         assert database.list_searches()[0].season_search is False
-        assert database.one("PRAGMA user_version")[0] == 4
+        assert database.one("PRAGMA user_version")[0] == 5
     finally:
         database.close()
 
@@ -345,3 +346,41 @@ def test_parsing_runs_outside_the_event_loop_thread(db, http, fake_jackett, tmp_
     run(runner.preview(db.get_search(search_id)))
     run(runner.run(search_id, "manual"))
     assert threads and threading.main_thread() not in threads
+
+
+def test_season_search_with_two_shows_of_one_name(db, http, fake_jackett, tmp_path):
+    fake_jackett.add("Show.1978.S01E01.1080p.WEB-DL")
+    fake_jackett.add("Show.2003.S02E01.1080p.WEB-DL")
+    for n, keys in enumerate((["season:show@1978:1"], ["season:show@1978:2", "season:show@2003:2"])):
+        db.add_torrent(
+            {"title": "x", "infohash": str(n) * 40, "kind": "torrent", "grabbed_at": utcnow().isoformat()}, keys
+        )
+    run(Runner(db, http, tmp_path / "watch").run(new_search(db, season_search=True), "manual"))
+    assert _queries(fake_jackett) == ["Show 1080p", "Show S01 1080p"]  # the 2003 season 1 is still missing
+
+
+def test_history_keys_are_converted(tmp_path):
+    path = tmp_path / "old.db"
+    database = Database(path)
+    old = {
+        "Дюна.2021.1080p.WEB-DL": (["other:2021 web dl"], {"movie:дюна:2021"}),
+        "Show.2003.S01E01.1080p": (["ep:show:1:1"], {"ep:show@2003:1:1"}),
+        "Dune.2021.1080p": (["movie:dune:2021"], {"movie:dune:2021"}),
+        "Some.Album.2020.FLAC": (["other:custom"], None),
+        "Plain.S01E01.1080p": (["ep:untouched:1:1"], {"ep:untouched:1:1"}),
+    }
+    for n, (title, (keys, _)) in enumerate(old.items()):
+        database.add_torrent(
+            {"title": title, "infohash": str(n) * 40, "kind": "torrent", "grabbed_at": utcnow().isoformat()}, keys
+        )
+    database.execute("PRAGMA user_version=4")
+    database.close()
+
+    for _ in range(2):  # opening it again changes nothing
+        database = Database(path)
+        for row in database.list_torrents()[0]:
+            stored = {k["key"] for k in database.query("SELECT key FROM torrent_keys WHERE torrent_id = ?", (row["id"],))}
+            assert set(json.loads(row["keys"])) == stored
+            expected = old[row["title"]][1]
+            assert stored == expected if expected else "other:custom" in stored
+        database.close()

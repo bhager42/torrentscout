@@ -115,3 +115,38 @@ def test_same_torrent_on_two_indexers_uses_the_better_offer():
         decision = choose(offers, parse_query("Show"), Filters(min_seeders=1), Owned())
         assert [c.result.indexer for c in decision.chosen] == ["C"]
         assert decision.matched == 1
+
+
+def test_movie_without_year_counts_as_any_year():
+    spec = parse_query("Dune")
+    for owned, offered, taken in [
+        ("movie:dune:", "Dune.2021.1080p.WEB-DL", False),
+        ("movie:dune:2021", "Dune.1080p.WEB-DL", False),
+        ("movie:dune:2021", "Dune.2021.2160p.WEB-DL", False),
+        ("movie:dune:1984", "Dune.2021.1080p.WEB-DL", True),
+    ]:
+        assert bool(choose([r(offered)], spec, Filters(), Owned({owned})).chosen) is taken, (owned, offered)
+
+
+def test_yearless_copy_competes_only_when_the_year_is_clear():
+    spec = parse_query("Dune")
+    yearless, new, old = r("Dune.2160p.WEB-DL"), r("Dune.2021.1080p.WEB-DL"), r("Dune.1984.1080p.WEB-DL")
+    assert titles(choose([yearless, new], spec, Filters(), Owned())) == ["Dune.2160p.WEB-DL"]
+    assert sorted(titles(choose([yearless, new, old], spec, Filters(), Owned()))) == [
+        "Dune.1984.1080p.WEB-DL", "Dune.2021.1080p.WEB-DL",
+    ]
+
+
+def test_shows_sharing_a_title_are_separate_only_when_both_years_are_known():
+    spec = parse_query("Show")
+    for owned, offered, taken in [
+        ("ep:show@1978:1:1", "Show.2003.S01E01.1080p", True),
+        ("ep:show@2003:1:1", "Show.2003.S01E01.1080p", False),
+        ("ep:show:1:1", "Show.2003.S01E01.1080p", False),
+        ("ep:show@2003:1:1", "Show.S01E01.1080p", False),
+        ("season:show@1978:1", "Show.2003.S01E01.1080p", True),
+        ("season:show@2003:1", "Show.S01E01.1080p", False),
+        ("ep:show@1978:1:1", "Show.2003.S01.1080p", True),
+        ("ep:show:1:1", "Show.2003.S01.1080p", False),
+    ]:
+        assert bool(choose([r(offered)], spec, Filters(), Owned({owned})).chosen) is taken, (owned, offered)

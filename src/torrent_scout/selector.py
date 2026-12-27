@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -17,6 +18,7 @@ from .parsing import (
     Release,
     parse_release,
     season_episode_matches,
+    split_year,
     term_list,
     term_matches,
     title_matches,
@@ -50,20 +52,45 @@ class Candidate:
         return (r.resolution_score, r.source_score, r.proper, self.result.seeders or 0)
 
 
+def _season_key(episode_key: str) -> str:
+    return episode_key.rsplit(":", 1)[0].replace("ep:", "season:", 1)
+
+
+class _KeySet:
+    """Identity keys in which a key without a year matches any year of the same title.
+
+    'Dune.1080p' and 'Dune.2021.1080p' may be the same movie, so owning either one
+    covers the other; 'Dune.1984' and 'Dune.2021' are certainly different.
+    """
+
+    def __init__(self) -> None:
+        self._years: dict[str, set[str | None]] = defaultdict(set)
+
+    def add(self, key: str) -> None:
+        base, year = split_year(key)
+        self._years[base].add(year)
+
+    def __contains__(self, key: str) -> bool:
+        base, year = split_year(key)
+        years = self._years.get(base)
+        return bool(years) and (year is None or None in years or year in years)
+
+
 class Owned:
     """What is already in the library, plus what this run has picked so far."""
 
     def __init__(self, keys: set[str] = frozenset(), hashes: set[str] = frozenset(), guids: set[str] = frozenset()):
-        self.keys = set(keys)
+        self.keys = _KeySet()
         self.hashes = set(hashes)
         self.guids = set(guids)
-        self._seasons_with_episodes: set[str] = set()
-        for k in self.keys:
-            self._note(k)
+        self._seasons_with_episodes = _KeySet()
+        self._add_keys(keys)
 
-    def _note(self, key: str) -> None:
-        if key.startswith("ep:"):
-            self._seasons_with_episodes.add(key.rsplit(":", 1)[0].replace("ep:", "season:", 1))
+    def _add_keys(self, keys: Iterable[str]) -> None:
+        for key in keys:
+            self.keys.add(key)
+            if key.startswith("ep:"):
+                self._seasons_with_episodes.add(_season_key(key))
 
     def has_result(self, result: TorrentResult) -> bool:
         return bool(
@@ -75,17 +102,14 @@ class Owned:
             if key in self.keys:
                 return True
             if key.startswith("ep:"):
-                season_key = key.rsplit(":", 1)[0].replace("ep:", "season:", 1)
-                if season_key in self.keys:
+                if _season_key(key) in self.keys:
                     return True
             elif key.startswith("season:") and key in self._seasons_with_episodes:
                 return True
         return False
 
     def add(self, candidate: Candidate) -> None:
-        for key in candidate.keys:
-            self.keys.add(key)
-            self._note(key)
+        self._add_keys(candidate.keys)
         if candidate.result.infohash:
             self.hashes.add(candidate.result.infohash)
         if candidate.result.guid:
@@ -150,18 +174,33 @@ def choose(results: list[TorrentResult], spec: QuerySpec, f: Filters, owned: Own
     passing = list(best_offer.values())
     decision.matched = len(passing)
 
+    # When results name several years for one title, a copy without a year could be any
+    # of them. It goes last, so it cannot take the place of the ones that do say.
+    years: dict[str, set[str]] = defaultdict(set)
+    for cand in passing:
+        for base, year in map(split_year, cand.keys):
+            if year:
+                years[base].add(year)
+
+    def ambiguous(cand: Candidate) -> bool:
+        return any(year is None and len(years.get(base, ())) > 1 for base, year in map(split_year, cand.keys))
+
     by_score = sorted(passing, key=lambda c: c.score, reverse=True)
+    by_score.sort(key=ambiguous)
     packs = [c for c in by_score if c.release.kind == "season"]
     episodes = [c for c in by_score if c.release.kind == "episode"]
     rest = [c for c in by_score if c.release.kind not in {"season", "episode"}]
 
     def best_episode_resolution(pack: Candidate) -> int:
         seasons = set(pack.release.seasons)
+        year = pack.release.show_year
         return max(
             (
                 c.release.resolution_score
                 for c in episodes
-                if c.release.title == pack.release.title and seasons & set(c.release.seasons)
+                if c.release.title == pack.release.title
+                and seasons & set(c.release.seasons)
+                and (not year or c.release.show_year in (None, year))
             ),
             default=-1,
         )

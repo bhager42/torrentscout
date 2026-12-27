@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -12,8 +13,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import config
+from .parsing import parse_release, split_year
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -195,6 +197,34 @@ class Database:
         columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(runs)")}
         if "warning" not in columns:  # added in schema 3
             self.conn.execute("ALTER TABLE runs ADD COLUMN warning TEXT")
+        if self.one("PRAGMA user_version")[0] < 5:
+            self._update_keys()
+
+    def _update_keys(self) -> None:
+        """Schema 5 keeps non-Latin letters and a show's year in identity keys.
+
+        Only names this can affect are parsed again. Old keys are replaced by their
+        new form or kept, so nothing in the history becomes downloadable again.
+        """
+        with self.tx() as conn:
+            for row in conn.execute("SELECT id, title, keys FROM torrents").fetchall():
+                title = row["title"]
+                if title.isascii() and not re.search(r"(?:19|20)\d{2}", title):
+                    continue
+                old = json.loads(row["keys"])
+                new = parse_release(title).keys
+                covered = {split_year(k)[0] for k in new}
+                # Old "other:" keys of non-Latin names lost their letters and could match anything.
+                stale = "other:" if not title.isascii() else "\0"
+                keys = new + [k for k in old if split_year(k)[0] not in covered and not k.startswith(stale)]
+                if set(keys) == set(old):
+                    continue
+                conn.execute("UPDATE torrents SET keys = ? WHERE id = ?", (json.dumps(keys), row["id"]))
+                conn.execute("DELETE FROM torrent_keys WHERE torrent_id = ?", (row["id"],))
+                conn.executemany(
+                    "INSERT OR IGNORE INTO torrent_keys(torrent_id, key) VALUES (?, ?)",
+                    [(row["id"], k) for k in keys],
+                )
 
     def close(self) -> None:
         self.conn.close()

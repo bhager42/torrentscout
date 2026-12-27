@@ -7,8 +7,12 @@ indexer offers it:
     ep:<title>:<season>:<episode>    one episode ("a" = absolute numbering, e.g. anime)
     season:<title>:<season>          a season pack
     date:<title>:<yyyy-mm-dd>        a daily show
-    movie:<title>:<year>             a movie
+    movie:<title>:<year>             a movie (the year may be empty)
     other:<normalized name>          anything else Jackett returns
+
+An episode or season whose release names the show's year has it in the title
+part: ``ep:battlestar galactica@2003:1:1``. A key without a year stands for any
+year (see ``split_year`` and ``selector.Owned``).
 """
 
 from __future__ import annotations
@@ -47,14 +51,32 @@ _TAIL_START = re.compile(
 )
 
 
+# Letters that release names spell in ASCII but Unicode does not decompose.
+_LATIN = str.maketrans({"ø": "o", "ł": "l", "æ": "ae", "œ": "oe", "đ": "d", "ð": "d", "þ": "th"})
+_VOICED_MARKS = "\u3099\u309a"  # turn one Japanese letter into another; not accents
+
+
 def normalize(text: str) -> str:
-    """Lowercase, strip accents and punctuation: 'Shōgun (2024)' -> 'shogun 2024'."""
-    text = unicodedata.normalize("NFKD", text)
-    text = "".join(c for c in text if not unicodedata.combining(c))
-    text = text.lower().replace("&", " and ")
+    """Lowercase, strip accents and punctuation: 'Shōgun (2024)' -> 'shogun 2024'.
+
+    Letters of every script are kept: 'Дюна.2021' -> 'дюна 2021'.
+    """
+    text = unicodedata.normalize("NFKD", text).casefold()
+    text = "".join(c for c in text if c in _VOICED_MARKS or not unicodedata.combining(c))
+    text = unicodedata.normalize("NFC", text).translate(_LATIN).replace("&", " and ")
     text = re.sub(r"['’`]", "", text)
-    text = re.sub(r"[^a-z0-9]+", " ", text)
+    text = re.sub(r"[\W_]+", " ", text)
     return text.strip()
+
+
+def split_year(key: str) -> tuple[str, str | None]:
+    """An identity key without its year, and the year: 'movie:dune:2021' -> ('movie:dune:', '2021')."""
+    if key.startswith("movie:"):
+        base, _, year = key.rpartition(":")
+        return f"{base}:", year or None
+    if key.startswith(("ep:", "season:")) and (m := re.search(r"@(\d{4})(?=:)", key)):
+        return key[: m.start()] + key[m.end() :], m.group(1)
+    return key, None
 
 
 def _as_list(value: Any) -> list:
@@ -156,8 +178,20 @@ class Release:
     video_like: bool = False
 
     @property
+    def show_year(self) -> int | None:
+        """The year that tells two shows with one title apart ('Show.2003.S01E01').
+
+        A year elsewhere in the name ('Show.S05E01.2023') is when the episode aired.
+        """
+        if self.year and f" {self.title} {self.year} " in f" {self.norm_name} ":
+            return self.year
+        return None
+
+    @property
     def keys(self) -> list[str]:
         t = self.title
+        if self.kind in ("episode", "season") and self.show_year:
+            t = f"{t}@{self.show_year}"
         match self.kind:
             case "episode":
                 season = str(self.seasons[0]) if self.seasons else "a"

@@ -26,7 +26,7 @@ MAX_SEASON = 40  # ignore absurd "season" numbers when expanding per-season sear
 
 
 def seasons_to_search(
-    search: Search, spec: QuerySpec, results: list[TorrentResult], owned_keys: set[str]
+    search: Search, spec: QuerySpec, results: list[TorrentResult], owned: Owned
 ) -> list[int]:
     """Seasons to query one by one, so long shows get past an indexer's page limit.
 
@@ -37,20 +37,23 @@ def seasons_to_search(
     if not search.season_search or search.mode != "all" or spec.seasons:
         return []
     seen: set[int] = set()
-    # Owned packs are stored under the release's title, which can differ from the
-    # query's: "Doctor Who 2005" finds releases titled "doctor who".
-    titles = {spec.title}
+    # The shows found. "Doctor Who 2005" finds releases titled "doctor who" (2005), and
+    # "Battlestar Galactica" finds two shows; a season is done when each has its pack.
+    shows: dict[str, set[int | None]] = {}
     for result in results:
         rel = parse_release(result.title)
         if rel.kind in ("episode", "season") and title_matches(spec, rel, search.strict_match):
             seen.update(s for s in rel.seasons if 0 < s <= MAX_SEASON)
-            if title_matches(spec, rel, strict=True):
-                titles.add(rel.title)
+            if spec.title in (rel.title, f"{rel.title} {rel.year}"):
+                shows.setdefault(rel.title, set()).add(rel.show_year)
     if not seen:
         return []
-    return [
-        s for s in range(1, max(seen) + 1) if not any(f"season:{title}:{s}" in owned_keys for title in titles)
+    names = [
+        f"{title}@{year}" if year else title
+        for title, years in (shows or {spec.title: {None}}).items()
+        for year in (years - {None} or {None})
     ]
+    return [s for s in range(1, max(seen) + 1) if not all(f"season:{name}:{s}" in owned.keys for name in names)]
 
 
 @dataclass(slots=True)
@@ -176,7 +179,9 @@ class Runner:
         failed: set[str] = set()
         results = await self._query(client, search, spec.search_text, out, failed)
         # Parsing hundreds of names takes seconds; a worker thread keeps the web UI responsive.
-        seasons = await asyncio.to_thread(seasons_to_search, search, spec, results, self.db.owned_sets()[0])
+        seasons = await asyncio.to_thread(
+            seasons_to_search, search, spec, results, Owned(*self.db.owned_sets())
+        )
         if seasons and expand_seasons:
             for season in seasons:
                 results += await self._query(
