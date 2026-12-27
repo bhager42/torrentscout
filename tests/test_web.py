@@ -161,3 +161,13 @@ def test_container_does_not_trust_forwarded_headers_from_everyone():
     dockerfile = (Path(__file__).parent.parent / "Dockerfile").read_text()
     command = next(line for line in dockerfile.splitlines() if line.startswith("CMD"))
     assert "uvicorn" in command and "forwarded-allow-ips" not in command
+
+
+def test_page_shows_the_project_version(client):
+    import tomllib
+    from pathlib import Path
+
+    project = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())["project"]
+    page = client.get("/setup").text
+    assert f"Torrent Scout {project['version']}</footer>" in page
+    assert f"app.css?v={project['version']}" in page  # makes browsers load the new stylesheet
