@@ -13,7 +13,7 @@
     <div><dt>Matched</dt><dd>{{ run.matched }}</dd></div>
     <div><dt>Downloaded</dt><dd>{{ run.grabbed }}</dd></div>
   </dl>
-  {% if run.error %}<p class="flash flash-error">{{ run.error }}</p>{% endif %}
+  {% if run.error %}<p class="flash flash-error">{{ run.error }}</p>{% elif run.warning %}<p class="flash flash-warn">{{ run.warning }}</p>{% endif %}
 </section>
 <section>
   <h2>Log</h2>

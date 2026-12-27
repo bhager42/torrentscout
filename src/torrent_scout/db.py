@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -12,8 +13,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import config
+from .parsing import parse_release, split_year
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -71,6 +73,15 @@ CREATE TABLE IF NOT EXISTS torrent_keys (
 );
 CREATE INDEX IF NOT EXISTS torrent_keys_key ON torrent_keys(key);
 
+-- Listings whose info hash was only known after downloading and turned out to be
+-- a torrent we already had. Remembered so they are not fetched again on every run.
+CREATE TABLE IF NOT EXISTS known_hashes (
+    indexer  TEXT NOT NULL,
+    guid     TEXT NOT NULL,
+    infohash TEXT NOT NULL,
+    PRIMARY KEY (indexer, guid)
+);
+
 CREATE TABLE IF NOT EXISTS runs (
     id          INTEGER PRIMARY KEY,
     search_id   INTEGER REFERENCES searches(id) ON DELETE CASCADE,
@@ -81,6 +92,7 @@ CREATE TABLE IF NOT EXISTS runs (
     matched     INTEGER NOT NULL DEFAULT 0,
     grabbed     INTEGER NOT NULL DEFAULT 0,
     error       TEXT,
+    warning     TEXT,                           -- finished, but some indexers or downloads failed
     log         TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS runs_search ON runs(search_id, started_at);
@@ -182,6 +194,37 @@ class Database:
         columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(searches)")}
         if "season_search" not in columns:  # added in schema 2
             self.conn.execute("ALTER TABLE searches ADD COLUMN season_search INTEGER NOT NULL DEFAULT 0")
+        columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(runs)")}
+        if "warning" not in columns:  # added in schema 3
+            self.conn.execute("ALTER TABLE runs ADD COLUMN warning TEXT")
+        if self.one("PRAGMA user_version")[0] < 5:
+            self._update_keys()
+
+    def _update_keys(self) -> None:
+        """Schema 5 keeps non-Latin letters and a show's year in identity keys.
+
+        Only names this can affect are parsed again. Old keys are replaced by their
+        new form or kept, so nothing in the history becomes downloadable again.
+        """
+        with self.tx() as conn:
+            for row in conn.execute("SELECT id, title, keys FROM torrents").fetchall():
+                title = row["title"]
+                if title.isascii() and not re.search(r"(?:19|20)\d{2}", title):
+                    continue
+                old = json.loads(row["keys"])
+                new = parse_release(title).keys
+                covered = {split_year(k)[0] for k in new}
+                # Old "other:" keys of non-Latin names lost their letters and could match anything.
+                stale = "other:" if not title.isascii() else "\0"
+                keys = new + [k for k in old if split_year(k)[0] not in covered and not k.startswith(stale)]
+                if set(keys) == set(old):
+                    continue
+                conn.execute("UPDATE torrents SET keys = ? WHERE id = ?", (json.dumps(keys), row["id"]))
+                conn.execute("DELETE FROM torrent_keys WHERE torrent_id = ?", (row["id"],))
+                conn.executemany(
+                    "INSERT OR IGNORE INTO torrent_keys(torrent_id, key) VALUES (?, ?)",
+                    [(row["id"], k) for k in keys],
+                )
 
     def close(self) -> None:
         self.conn.close()
@@ -344,6 +387,24 @@ class Database:
         )
         return rows, int(total_row["n"] if total_row else 0)
 
+    def has_infohash(self, infohash: str) -> bool:
+        return self.one("SELECT 1 FROM torrents WHERE infohash = ?", (infohash,)) is not None
+
+    def remember_hash(self, indexer: str, guid: str, infohash: str) -> None:
+        self.execute(
+            "INSERT INTO known_hashes(indexer, guid, infohash) VALUES (?, ?, ?) "
+            "ON CONFLICT(indexer, guid) DO UPDATE SET infohash = excluded.infohash",
+            (indexer, guid, infohash),
+        )
+
+    def is_known_duplicate(self, indexer: str, guid: str) -> bool:
+        """The listing leads to a torrent that is (still) in the history."""
+        return self.one(
+            "SELECT 1 FROM known_hashes k JOIN torrents t ON t.infohash = k.infohash "
+            "WHERE k.indexer = ? AND k.guid = ?",
+            (indexer, guid),
+        ) is not None
+
     def forget_torrent(self, torrent_id: int) -> None:
         self.execute("DELETE FROM torrents WHERE id = ?", (torrent_id,))
 
@@ -357,12 +418,13 @@ class Database:
         return int(cur.lastrowid or 0)
 
     def finish_run(
-        self, run_id: int, *, results: int, matched: int, grabbed: int, error: str | None, log: str
+        self, run_id: int, *, results: int, matched: int, grabbed: int, error: str | None, log: str,
+        warning: str | None = None,
     ) -> None:
         self.execute(
-            "UPDATE runs SET finished_at = ?, results = ?, matched = ?, grabbed = ?, error = ?, log = ? "
+            "UPDATE runs SET finished_at = ?, results = ?, matched = ?, grabbed = ?, error = ?, warning = ?, log = ? "
             "WHERE id = ?",
-            (to_iso(utcnow()), results, matched, grabbed, error, log, run_id),
+            (to_iso(utcnow()), results, matched, grabbed, error, warning, log, run_id),
         )
         # Keep the last 50 runs per search.
         self.execute(

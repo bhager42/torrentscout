@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from torrent_scout.db import utcnow
 from torrent_scout.main import create_app
 
 ORIGIN = {"origin": "http://testserver"}
@@ -128,3 +129,35 @@ def test_indexer_cache_fetches_first_time_even_just_after_boot(monkeypatch):
 
     items, error = asyncio.run(main.IndexerCache().get(Client()))
     assert items == ["x"] and error is None
+
+
+def test_httpx_does_not_log_request_urls():
+    """httpx logs full URLs at INFO, and Jackett URLs contain the API key."""
+    import logging
+
+    import torrent_scout.main  # noqa: F401 - importing it configures logging
+
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+
+
+def test_run_problems_are_shown(client, fake_jackett):
+    from tests.test_runner import new_search
+
+    sign_in(client)
+    db = client.app.state.db
+    search_id = new_search(db)
+    run_id = db.start_run(search_id, "manual")
+    db.finish_run(run_id, results=1, matched=1, grabbed=0, error=None, warning="1337x is down", log="")
+    db.mark_run(search_id, "Warning: Nothing new; 1337x is down", utcnow(), utcnow())
+    for path in ("/", f"/searches/{search_id}", f"/runs/{run_id}"):
+        assert "1337x is down" in client.get(path).text, path
+    assert "badge-warn" in client.get("/").text
+
+
+def test_container_does_not_trust_forwarded_headers_from_everyone():
+    """Trusting X-Forwarded-For from any client lets it dodge the login lockout."""
+    from pathlib import Path
+
+    dockerfile = (Path(__file__).parent.parent / "Dockerfile").read_text()
+    command = next(line for line in dockerfile.splitlines() if line.startswith("CMD"))
+    assert "uvicorn" in command and "forwarded-allow-ips" not in command

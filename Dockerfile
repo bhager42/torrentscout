@@ -22,4 +22,6 @@ EXPOSE 8585
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8585/healthz', timeout=4)"
 # Files written to the watch folder get group write, so Deluge can delete them after import.
-CMD ["sh", "-c", "umask 002 && exec uvicorn torrent_scout.main:create_app --factory --host 0.0.0.0 --port 8585 --proxy-headers --forwarded-allow-ips '*' --no-server-header"]
+# X-Forwarded-For is only believed from FORWARDED_ALLOW_IPS (uvicorn's default: 127.0.0.1). Never use '*':
+# anyone could then fake their address and get around the login lockout.
+CMD ["sh", "-c", "umask 002 && exec uvicorn torrent_scout.main:create_app --factory --host 0.0.0.0 --port 8585 --no-server-header"]

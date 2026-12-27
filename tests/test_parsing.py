@@ -1,6 +1,8 @@
 from torrent_scout.parsing import (
+    normalize,
     parse_query,
     parse_release,
+    split_year,
     term_matches,
     title_matches,
 )
@@ -95,3 +97,27 @@ def test_terms():
     assert term_matches("hevc", "Show.S01E01.1080p.HEVC-GRP")
     assert not term_matches("hdr", "Show.S01E01.1080p.HDRip")  # whole words only
     assert term_matches("/x26[45]/", "Show.S01E01.x265")
+
+
+def test_non_latin_titles_match_and_stay_distinct():
+    assert normalize("Дюна.2021") == "дюна 2021"
+    assert normalize("Bjørn & Straße") == "bjorn and strasse"
+    assert normalize("が") != normalize("か")
+    dune, solaris = parse_release("Дюна.2021.1080p.WEB-DL"), parse_release("Солярис.2021.1080p.WEB-DL")
+    assert title_matches(parse_query("дюна 1080p"), dune)
+    assert not title_matches(parse_query("дюна 1080p"), solaris)
+    assert dune.keys == ["movie:дюна:2021"] and solaris.keys == ["movie:солярис:2021"]
+    assert parse_release("進撃の巨人 S01E01 1080p").keys == ["ep:進撃の巨人:1:1"]
+
+
+def test_show_year_is_part_of_the_key_only_after_the_title():
+    assert parse_release("Show.2003.S01E02.1080p").keys == ["ep:show@2003:1:2"]
+    assert parse_release("Show.(2003).S01.1080p").keys == ["season:show@2003:1"]
+    assert parse_release("Show.S05E01.2023.1080p.WEB").keys == ["ep:show:5:1"]  # year it aired
+
+
+def test_split_year():
+    assert split_year("movie:dune:2021") == ("movie:dune:", "2021")
+    assert split_year("movie:dune:") == ("movie:dune:", None)
+    assert split_year("ep:show@2003:1:2") == ("ep:show:1:2", "2003")
+    assert split_year("other:a 2021") == ("other:a 2021", None)

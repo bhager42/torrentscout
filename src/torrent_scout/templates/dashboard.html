@@ -65,7 +65,7 @@
         <td class="num">{{ r.results }}</td>
         <td class="num">{{ r.matched }}</td>
         <td class="num">{{ r.grabbed }}</td>
-        <td>{% if r.error %}<span class="badge badge-error">Error</span> {{ r.error }}{% elif not r.finished_at %}<span class="badge badge-run">Running…</span>{% else %}OK{% endif %}</td>
+        <td>{% if r.error %}<span class="badge badge-error">Error</span> {{ r.error }}{% elif not r.finished_at %}<span class="badge badge-run">Running…</span>{% elif r.warning %}<span class="badge badge-warn">Warning</span> {{ r.warning }}{% else %}OK{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>

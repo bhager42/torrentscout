@@ -31,6 +31,12 @@ Each release gets identity keys (`ep:the bear:3:1`, `season:the bear:2`, `movie:
    (from any search). A season pack covers its episodes; a pack is only taken when no episode of that season is owned and single
    episodes aren't available in a better resolution.
 
+   When a name has no year it counts as any year: owning `Dune.1080p` skips `Dune.2021.1080p` and the other way round, while
+   `Dune.1984` and `Dune.2021`, or `Show.1978.S01E01` and `Show.2003.S01E01`, are kept apart.
+5. **When something fails**: if a download fails, the next best copy is tried (at most two fallback rounds per run). An indexer
+   that fails is left out for the rest of that run and the others still count. Searches show **Warning** when part of a run
+   failed and **Error** when nothing could be searched or downloaded.
+
 ### Indexer result limits
 
 Jackett only returns the first pages from each site, newest first (1337x: 80 results). To make those count:
@@ -97,7 +103,8 @@ Jackett at a time. After the NAS was off, overdue searches run one by one with t
 - **Forgot the password**: `sudo docker exec -it torrent-scout torrent-scout-reset-password`
 - **Backup**: the named volume holds `torrent-scout.db` (SQLite, WAL mode). Stop the app, or use `sqlite3 .backup`.
 - **Logs**: TrueNAS Apps → torrent-scout → Logs.
-- **Reverse proxy/HTTPS**: set `SECURE_COOKIES=true`. Forwarded headers are honoured.
+- **Reverse proxy/HTTPS**: set `SECURE_COOKIES=true` and `FORWARDED_ALLOW_IPS` to the proxy's IP address, as the app sees it.
+  Without a proxy, leave both alone. Don't use `*`: it lets anyone get around the login lockout.
 
 | Env variable | Default | Purpose |
 | --- | --- | --- |
@@ -105,6 +112,7 @@ Jackett at a time. After the NAS was off, overdue searches run one by one with t
 | `ADMIN_PASSWORD` | – | Sets the password on first start if none is stored |
 | `TZ` | UTC | Times shown in the UI |
 | `SECURE_COOKIES` | `false` | Only send the session cookie over HTTPS |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxy whose `X-Forwarded-*` headers are trusted |
 | `DATA_DIR`, `WATCH_DIR` | `/data`, `/watch` | Paths inside the container |
 | `INTERVAL_HOURS`, `JITTER_HOURS`, `GAP_MIN_MINUTES`, ... | see Settings | First values for the schedule |
 

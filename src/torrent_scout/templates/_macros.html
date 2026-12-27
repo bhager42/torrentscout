@@ -7,6 +7,8 @@
     <span class="badge badge-muted">Paused</span>
   {%- elif search.last_status and search.last_status.startswith('Error') -%}
     <span class="badge badge-error" title="{{ search.last_status }}">Error</span>
+  {%- elif search.last_status and search.last_status.startswith('Warning') -%}
+    <span class="badge badge-warn" title="{{ search.last_status }}">Warning</span>
   {%- elif search.last_status -%}
     <span class="badge badge-ok">{{ search.last_status }}</span>
   {%- else -%}
